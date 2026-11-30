@@ -179,7 +179,7 @@ summary(m2.2)
 
 # what happens when we remove SOC% as a variable?
 m2.22 <- lm(Log_Dw_Dn ~ Log_NOx, data = denit_maroochy)
-anova(m2, m2.22) # model with SOC is significantly better, with much lower RSS, therefore retain as it better explains variance.
+anova(m2.2, m2.22) # model with SOC is better, with lower RSS, therefore retain as it better explains variance.
 ```
 
 Also try with just the latest Blue Heart data.
@@ -260,7 +260,7 @@ SOC_seq <- seq(min(denit_maroochy$`OC_%_`), max(denit_maroochy$`OC_%_`), length.
 grid <- expand.grid(Log_NOx = NOx_seq, `OC_%_` = SOC_seq)
 
 # Add predictions to the grid and convert to matrix format
-grid$Log_Dw <- predict(m2.5, newdata = grid)
+grid$Log_Dw <- predict(m2.1, newdata = grid)
 z_matrix <- matrix(grid$Log_Dw, nrow = 20, ncol = 20)
 
 # Plot the points and the regression plane
@@ -273,4 +273,28 @@ plane_plot_dw <- plot_ly(data = denit_maroochy, x = ~Log_NOx, y = ~`OC_%_`, z = 
     #zaxis = list(title = "Denitrification (mg/m2/hr)"),
     ))
 plane_plot_dw 
+```
+
+Plot Dw + Dn!
+
+```{r dw_dn_plot}
+# Create a grid of values for the plane
+NOx_seq <- seq(min(denit_maroochy$Log_NOx), max(denit_maroochy$Log_NOx), length.out = 20)
+SOC_seq <- seq(min(denit_maroochy$`OC_%_`), max(denit_maroochy$`OC_%_`), length.out = 20)
+grid <- expand.grid(Log_NOx = NOx_seq, `OC_%_` = SOC_seq)
+
+# Add predictions to the grid and convert to matrix format
+grid$Log_Dw_Dn <- predict(m2.2, newdata = grid)
+z_matrix <- matrix(grid$Log_Dw_Dn, nrow = 20, ncol = 20)
+
+# Plot the points and the regression plane
+plane_plot_dwdn <- plot_ly(data = denit_maroochy, x = ~Log_NOx, y = ~`OC_%_`, z = ~Log_Dw_Dn, 
+                      type = "scatter3d", mode = "markers") %>%
+              add_surface(x = ~NOx_seq, y = ~SOC_seq, z = ~z_matrix, 
+                          opacity = 0.5) %>% 
+  layout(xaxis = list(title = "Log NOx"),
+         yaxis = list(title = "SOC (%)"
+    #zaxis = list(title = "Denitrification (mg/m2/hr)"),
+    ))
+plane_plot_dwdn 
 ```

@@ -203,6 +203,8 @@ First, identify peaks and troughs in the area datasets - we'll use these to calc
 
 -   we care about all peaks and troughs, regardless of magnitude. Where it turns around represents a change in tide. However, sometimes the data jump a little around, and we don't want this many points to be identified as potential peaks. So need to have a small threshold value. Visually, it looks like all peaks and troughs are at the very least +-50 m3, and at least 20 timesteps apart between successive peaks or troughs, so let's make those the thresholds (this also creates a time series that always alternates between peaks and troughs, rather than multiple of one in a row, which wouldn't make sense).
 
+-   to standardise, end up using 54 as the number of peaks/troughs, as this is how many high/low tides are in the dataset, given each full tidal cycle lasts approximately 12 hours 25 minutes. To convert calculations below from tides to days, divide by 12.4167 and multiply by 24.
+
 First, test the method on a single dataset. One of the channel/floodplain connections at 1a in Scenario 3.
 
 ```{r test_peaks_troughs}
@@ -1033,7 +1035,8 @@ dfw3 <- dfw3 %>% mutate(Final_channel_NOx_conc_mgL =
                (Channel_vol_no_denit_m3*1000 * Input_conc_NOx_mgL +
                Channel_vol_w_denit_m3*1000 * Input_conc_NOx_mgL + # if assuming no in-channel denitrification, both parts of the channel get the same input NOx concentration. if want to include channel denitrification, replace Input_conc_NOx_mgL here with the below (channel_base_nit_final_conc)
                  #channel_base_nit_final_conc +
-               Total_output_vol_YC_m3*1000 * Total_output_NOx_conc_mgL) / ((Channel_vol_no_denit_m3 + Channel_vol_w_denit_m3 + Total_output_vol_YC_m3)*1000))
+               Total_output_vol_YC_m3*1000 * Total_output_NOx_conc_mgL) / ((Channel_vol_no_denit_m3 + Channel_vol_w_denit_m3 + Total_output_vol_YC_m3)*1000),
+               Percentage_guideline_level = Final_channel_NOx_conc_mgL/0.015*100)
 ```
 
 ### 2.4 Try other nitrate inputs
@@ -1682,7 +1685,7 @@ dwdn <- data.frame(Scenario = character(), # 1
                  Input_vol_YC_m3 = double(), # 3
                  Input_vol_other_m3 = double(), # 4
                  #Input_vol_total_m3 = double(), # 5
-                 Input_conc_NOx_mgL = double(),# 6
+                 #Input_conc_NOx_mgL = double(),# 6
                  #Total_input_NOx_kg = double(), # 7
                  Inun_area_m2 = double(), # 8
                  Inun_area_low_m2 = double(), # 9
@@ -1698,7 +1701,6 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "5c",  # 2
   Input_vol_YC_m3 = S1_5C_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S1$`5C_area_m2`), # 8
   Inun_area_low_m2 = mean(Inun_S1$`5C_area_m2`) * 0.081, # 9
   Inun_area_med_m2 = mean(Inun_S1$`5C_area_m2`) * 0.265, # 10
@@ -1711,7 +1713,6 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "1c",  # 2
   Input_vol_YC_m3 = S2_1c_YC_in_per_tide, # 3 
   Input_vol_other_m3 = S2_1c_MR_in_per_tide,  # 4 
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S2$`1C_area_m2`), # 8
   Inun_area_low_m2 = mean(Inun_S2$`1C_area_m2`) * 0.859, # 9
   Inun_area_med_m2 = mean(Inun_S2$`1C_area_m2`) * 0.089, # 10
@@ -1724,7 +1725,6 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "1a",  # 2
   Input_vol_YC_m3 = S3_1a_YC_in_per_tide, # 3 
   Input_vol_other_m3 = S3_1a_CC_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S3$`1A_area_m2`), # 8
   Inun_area_low_m2 = mean(Inun_S3$`1A_area_m2`) * 0.763, # 9
   Inun_area_med_m2 = mean(Inun_S3$`1A_area_m2`) * 0.177, # 10
@@ -1737,7 +1737,6 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "1d",  # 2
   Input_vol_YC_m3 = S4_1D_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S4$`1D_area_m2`), # 8
   Inun_area_low_m2 = mean(Inun_S4$`1D_area_m2`) * 0.845, # 9
   Inun_area_med_m2 = mean(Inun_S4$`1D_area_m2`) * 0.122, # 10
@@ -1749,49 +1748,24 @@ dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 5", # 1
   Floodplain = "CCCAN and CCCAS",  # 2
   Input_vol_YC_m3 = S5_CCCAN_YC_in_per_tide, # 3 
-  Input_vol_other_m3 = S5_CCCAN_CC_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S5$NaturalNorth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.103, # 9
-  Inun_area_med_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.54, # 10
-  Inun_area_high_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.357 # 11
+  Input_vol_other_m3 = S5_CCCAN_CC_in_per_tide + S5_CCCAS_all_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S5$NaturalNorth_area_m2 + Inun_S5$NaturalSouth_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.103 + mean(Inun_S5$NaturalSouth_area_m2) * 0.118, # 9
+  Inun_area_med_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.54 + mean(Inun_S5$NaturalSouth_area_m2) * 0.163, # 10
+  Inun_area_high_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.357 + mean(Inun_S5$NaturalSouth_area_m2) * 0.719 # 11
 )  
 
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 5", # 1
-  Floodplain = "CCCAS",  # 2
-  Input_vol_YC_m3 = 0, # 3 
-  Input_vol_other_m3 = S5_CCCAS_all_in_per_tide,  # 4, this is all inputs regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S5$NaturalSouth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S5$NaturalSouth_area_m2) * 0.118, # 9
-  Inun_area_med_m2 = mean(Inun_S5$NaturalSouth_area_m2) * 0.163, # 10
-  Inun_area_high_m2 = mean(Inun_S5$NaturalSouth_area_m2) * 0.719 # 11
-) 
 
 # fill with values specific to scenario 6
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 6", # 1
-  Floodplain = "CCCAN",  # 2
+  Floodplain = "CCCAN and CCCAS",  # 2
   Input_vol_YC_m3 = S6_CCCAN_YC_in_per_tide, # 3 
-  Input_vol_other_m3 = S6_CCCAN_CC_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
+  Input_vol_other_m3 = S6_CCCAN_CC_in_per_tide + S6_CCCAS_all_in_per_tide,  # 4
   Inun_area_m2 = mean(Inun_S6$NaturalNorth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.101, # 9
-  Inun_area_med_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.539, # 10
-  Inun_area_high_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.361 # 11
-) 
-
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 6", # 1
-  Floodplain = "CCCAS",  # 2
-  Input_vol_YC_m3 = 0, # 3 
-  Input_vol_other_m3 = S6_CCCAS_all_in_per_tide,  # 4 - putting all inputs together regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S6$NaturalSouth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S6$NaturalSouth_area_m2) * 0.117, # 9
-  Inun_area_med_m2 = mean(Inun_S6$NaturalSouth_area_m2) * 0.166, # 10
-  Inun_area_high_m2 = mean(Inun_S6$NaturalSouth_area_m2) * 0.717 # 11
+  Inun_area_low_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.101 + mean(Inun_S6$NaturalSouth_area_m2) * 0.117, # 9
+  Inun_area_med_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.539 + mean(Inun_S6$NaturalSouth_area_m2) * 0.166, # 10
+  Inun_area_high_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.361 + mean(Inun_S6$NaturalSouth_area_m2) * 0.717 # 11
 ) 
 
 dwdn <- dwdn %>% add_row(
@@ -1799,7 +1773,6 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "3a",  # 2
   Input_vol_YC_m3 = S6_3A_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S6$YCW_area_m2), # 8
   Inun_area_low_m2 = mean(Inun_S6$YCW_area_m2) * 0.912, # 9
   Inun_area_med_m2 = mean(Inun_S6$YCW_area_m2) * 0.077, # 10
@@ -1812,7 +1785,6 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "1a",  # 2
   Input_vol_YC_m3 = S7_1a_YC_in_per_tide, # 3 
   Input_vol_other_m3 = S7_1a_CC_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S7$`1A_area_m2`), # 8
   Inun_area_low_m2 = mean(Inun_S7$`1A_area_m2`) * 0.777, # 9
   Inun_area_med_m2 = mean(Inun_S7$`1A_area_m2`) * 0.163, # 10
@@ -1821,38 +1793,24 @@ dwdn <- dwdn %>% add_row(
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 7", # 1
-  Floodplain = "CCCAN",  # 2
+  Floodplain = "CCCAN and CCCAS",  # 2
   Input_vol_YC_m3 = S7_CCCAN_YC_in_per_tide, # 3 
-  Input_vol_other_m3 = S7_CCCAN_CC_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
+  Input_vol_other_m3 = S7_CCCAN_CC_in_per_tide + S7_CCCAS_all_in_per_tide,  # 4
   Inun_area_m2 = mean(Inun_S7$NaturalNorth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.105, # 9
-  Inun_area_med_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.527, # 10
-  Inun_area_high_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.368 # 11
+  Inun_area_low_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.105 + mean(Inun_S7$NaturalSouth_area_m2) * 0.121, # 9
+  Inun_area_med_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.527 + mean(Inun_S7$NaturalSouth_area_m2) * 0.168, # 10
+  Inun_area_high_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.368 + mean(Inun_S7$NaturalSouth_area_m2) * 0.717 # 11
 ) 
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 7", # 1
-  Floodplain = "CCCAS",  # 2
-  Input_vol_YC_m3 = 0, # 3 
-  Input_vol_other_m3 = S7_CCCAS_all_in_per_tide,  # 4 - this is all inputs regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S7$NaturalSouth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S7$NaturalSouth_area_m2) * 0.121, # 9
-  Inun_area_med_m2 = mean(Inun_S7$NaturalSouth_area_m2) * 0.168, # 10
-  Inun_area_high_m2 = mean(Inun_S7$NaturalSouth_area_m2) * 0.717 # 11
-) 
-
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 7", # 1
-  Floodplain = "1c",  # 2
-  Input_vol_YC_m3 = S7_1c_YC_in_per_tide, # 3 
+  Floodplain = "1b and 1c",  # 2
+  Input_vol_YC_m3 = S7_1c_YC_in_per_tide + S7_1b_YC_in_per_tide, # 3 
   Input_vol_other_m3 = S7_1c_MR_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S7$`1C_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S7$`1C_area_m2`) * 0.887, # 9
-  Inun_area_med_m2 = mean(Inun_S7$`1C_area_m2`) * 0.071, # 10
-  Inun_area_high_m2 = mean(Inun_S7$`1C_area_m2`) * 0.042 # 11
+  Inun_area_m2 = mean(Inun_S7$`1C_area_m2`) + mean(Inun_S7$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S7$`1C_area_m2`) * 0.887 + mean(Inun_S7$`1B_area_m2`) * 0.901, # 9
+  Inun_area_med_m2 = mean(Inun_S7$`1C_area_m2`) * 0.071 + mean(Inun_S7$`1B_area_m2`) * 0.049, # 10
+  Inun_area_high_m2 = mean(Inun_S7$`1C_area_m2`) * 0.042 + mean(Inun_S7$`1B_area_m2`) * 0.050 # 11
 ) 
 
 dwdn <- dwdn %>% add_row(
@@ -1860,23 +1818,10 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "3a",  # 2
   Input_vol_YC_m3 = S7_3a_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S7$`YCW_area_m2`), # 8
   Inun_area_low_m2 = mean(Inun_S7$`YCW_area_m2`) * 0.914, # 9
   Inun_area_med_m2 = mean(Inun_S7$`YCW_area_m2`) * 0.076, # 10
   Inun_area_high_m2 = mean(Inun_S7$`YCW_area_m2`) * 0.011 # 11
-) 
-
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 7", # 1
-  Floodplain = "1b",  # 2
-  Input_vol_YC_m3 = S7_1b_YC_in_per_tide, # 3 
-  Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S7$`1B_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S7$`1B_area_m2`) * 0.901, # 9
-  Inun_area_med_m2 = mean(Inun_S7$`1B_area_m2`) * 0.049, # 10
-  Inun_area_high_m2 = mean(Inun_S7$`1B_area_m2`) * 0.050 # 11
 ) 
 
 # fill with values specific to scenario 8
@@ -1885,83 +1830,54 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "1a",  # 2
   Input_vol_YC_m3 = S8_1a_YC_in_per_tide, # 3 
   Input_vol_other_m3 = S8_1a_CC_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S8$`1A_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S8$`1A_area_m2`) * 0.895, # 9
-  Inun_area_med_m2 = mean(Inun_S8$`1A_area_m2`) * 0.052, # 10
-  Inun_area_high_m2 = mean(Inun_S8$`1A_area_m2`) * 0.053 # 11
+  Inun_area_low_m2 = mean(Inun_S8$`1A_area_m2`) * 0.782, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`1A_area_m2`) * 0.158, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`1A_area_m2`) * 0.06 # 11
 ) 
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 8", # 1
-  Floodplain = "CCCAN",  # 2
+  Floodplain = "CCCAN and CCCAS",  # 2
   Input_vol_YC_m3 = S8_CCCAN_YC_in_per_tide, # 3 
-  Input_vol_other_m3 = S8_CCCAN_CC_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S8$NaturalNorth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.105, # 9
-  Inun_area_med_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.525, # 10
-  Inun_area_high_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.37 # 11
+  Input_vol_other_m3 = S8_CCCAN_CC_in_per_tide + S8_CCCAS_all_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S8$NaturalNorth_area_m2) + mean(Inun_S8$NaturalSouth_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.105 + mean(Inun_S8$NaturalSouth_area_m2) * 0.12, # 9
+  Inun_area_med_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.525 + mean(Inun_S8$NaturalSouth_area_m2) * 0.161, # 10
+  Inun_area_high_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.37 + mean(Inun_S8$NaturalSouth_area_m2) * 0.72 # 11
 )
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 8", # 1
-  Floodplain = "CCCAS",  # 2
-  Input_vol_YC_m3 = 0, # 3 
-  Input_vol_other_m3 = S8_CCCAS_all_in_per_tide,  # 4 - all inputs regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S8$NaturalSouth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S8$NaturalSouth_area_m2) * 0.12, # 9
-  Inun_area_med_m2 = mean(Inun_S8$NaturalSouth_area_m2) * 0.161, # 10
-  Inun_area_high_m2 = mean(Inun_S8$NaturalSouth_area_m2) * 0.72 # 11
-)
-
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 8", # 1
-  Floodplain = "1c",  # 2
-  Input_vol_YC_m3 = S8_1c1b_YC_in_per_tide, # 3 
+  Floodplain = "1b and 1c",  # 2
+  Input_vol_YC_m3 = S8_1c1b_YC_in_per_tide + S8_1b_YC_in_per_tide, # 3 
   Input_vol_other_m3 = S8_1c_MR_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S8$`1C_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S8$`1C_area_m2`) * 0.884, # 9
-  Inun_area_med_m2 = mean(Inun_S8$`1C_area_m2`) * 0.073, # 10
-  Inun_area_high_m2 = mean(Inun_S8$`1C_area_m2`) * 0.043 # 11
+  Inun_area_m2 = mean(Inun_S8$`1C_area_m2`) + mean(Inun_S8$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`1C_area_m2`) * 0.884 + mean(Inun_S8$`1B_area_m2`) * 0.895, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`1C_area_m2`) * 0.073 + mean(Inun_S8$`1B_area_m2`) * 0.052, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`1C_area_m2`) * 0.043 + mean(Inun_S8$`1B_area_m2`) * 0.053 # 11
 )  
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 8", # 1
-  Floodplain = "1b",  # 2
-  Input_vol_YC_m3 = S8_1b_YC_in_per_tide, # 3 
-  Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S8$`1B_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S8$`1B_area_m2`) * 0.895, # 9
-  Inun_area_med_m2 = mean(Inun_S8$`1B_area_m2`) * 0.052, # 10
-  Inun_area_high_m2 = mean(Inun_S8$`1B_area_m2`) * 0.053 # 11
-) 
-
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 8", # 1
-  Floodplain = "1d",  # 2
+  Floodplain = "1d and 5a and 5c",  # 2
   Input_vol_YC_m3 = S8_1d_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S8$`1D_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S8$`1D_area_m2`) * 0.853, # 9
-  Inun_area_med_m2 = mean(Inun_S8$`1D_area_m2`) * 0.114, # 10
-  Inun_area_high_m2 = mean(Inun_S8$`1D_area_m2`) * 0.033 # 11
+  Inun_area_m2 = mean(Inun_S8$`1D_area_m2`) + mean(Inun_S8$`5A_area_m2`) + mean(Inun_S8$`5C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`1D_area_m2`) * 0.853 + mean(Inun_S8$`5A_area_m2`) * 0.951 + mean(Inun_S8$`5C_area_m2`) * 0.102, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`1D_area_m2`) * 0.114 + mean(Inun_S8$`5A_area_m2`) * 0.022 + mean(Inun_S8$`5C_area_m2`) * 0.295, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`1D_area_m2`) * 0.033 + mean(Inun_S8$`5A_area_m2`) * 0.027 + mean(Inun_S8$`5C_area_m2`) * 0.604 # 11
 )  
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 8", # 1
-  Floodplain = "3a",  # 2
+  Floodplain = "3a and 5b",  # 2
   Input_vol_YC_m3 = S8_3a_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S8$`YCW_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.911, # 9
-  Inun_area_med_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.078, # 10
-  Inun_area_high_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.011 # 11
+  Inun_area_m2 = mean(Inun_S8$`YCW_area_m2`) + mean(Inun_S8$`5B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.911  + mean(Inun_S8$`5B_area_m2`) * 0.898, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.078  + mean(Inun_S8$`5B_area_m2`) * 0.056, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.011 +  + mean(Inun_S8$`5B_area_m2`) * 0.046 # 11
 )  
 
 # fill with values specific to scenario 9
@@ -1970,7 +1886,6 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "1a",  # 2
   Input_vol_YC_m3 = 0, # 3 
   Input_vol_other_m3 = S9_1a_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S9$`1A_area_m2`), # 8
   Inun_area_low_m2 = mean(Inun_S9$`1A_area_m2`) * 0.78, # 9
   Inun_area_med_m2 = mean(Inun_S9$`1A_area_m2`) * 0.16, # 10
@@ -1979,82 +1894,53 @@ dwdn <- dwdn %>% add_row(
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 9", # 1
-  Floodplain = "CCCAN",  # 2
+  Floodplain = "CCCAN and CCCAS",  # 2
   Input_vol_YC_m3 = 0, # 3 
-  Input_vol_other_m3 = S9_CCCAN_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S9$NaturalNorth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S9$NaturalNorth_area_m2) * 0.105, # 9
-  Inun_area_med_m2 = mean(Inun_S9$NaturalNorth_area_m2) * 0.529, # 10
-  Inun_area_high_m2 = mean(Inun_S9$NaturalNorth_area_m2) * 0.366 # 11
+  Input_vol_other_m3 = S9_CCCAN_all_in_per_tide + S9_CCCAS_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S9$Natural_north_area_m2) + mean(Inun_S9$Natural_south_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S9$Natural_north_area_m2) * 0.105 + mean(Inun_S9$Natural_south_area_m2) * 0.12, # 9
+  Inun_area_med_m2 = mean(Inun_S9$Natural_north_area_m2) * 0.529 + mean(Inun_S9$Natural_south_area_m2) * 0.16, # 10
+  Inun_area_high_m2 = mean(Inun_S9$Natural_north_area_m2) * 0.366 + mean(Inun_S9$Natural_south_area_m2) * 0.72 # 11
 )
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 9", # 1
-  Floodplain = "CCCAS",  # 2
-  Input_vol_YC_m3 = 0, # 3 
-  Input_vol_other_m3 = S9_CCCAS_all_in_per_tide,  # 4 - all inputs regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S9$NaturalSouth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S9$NaturalSouth_area_m2) * 0.12, # 9
-  Inun_area_med_m2 = mean(Inun_S9$NaturalSouth_area_m2) * 0.16, # 10
-  Inun_area_high_m2 = mean(Inun_S9$NaturalSouth_area_m2) * 0.72 # 11
-)
-
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 9", # 1
-  Floodplain = "1c",  # 2
-  Input_vol_YC_m3 = S9_1c1b_YC_in_per_tide, # 3 
+  Floodplain = "1b and 1c",  # 2
+  Input_vol_YC_m3 = S9_1c1b_YC_in_per_tide + S9_1b_YC_in_per_tide, # 3 
   Input_vol_other_m3 = S9_1c_MR_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S9$`1C_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S9$`1C_area_m2`) * 0.883, # 9
-  Inun_area_med_m2 = mean(Inun_S9$`1C_area_m2`) * 0.074, # 10
-  Inun_area_high_m2 = mean(Inun_S9$`1C_area_m2`) * 0.043 # 11
+  Inun_area_m2 = mean(Inun_S9$`1C_area_m2`) + mean(Inun_S9$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S9$`1C_area_m2`) * 0.883 + mean(Inun_S9$`1B_area_m2`) * 0.895, # 9
+  Inun_area_med_m2 = mean(Inun_S9$`1C_area_m2`) * 0.074 + mean(Inun_S9$`1B_area_m2`) * 0.052, # 10
+  Inun_area_high_m2 = mean(Inun_S9$`1C_area_m2`) * 0.043 + mean(Inun_S9$`1B_area_m2`) * 0.053 # 11
 )  
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 9", # 1
-  Floodplain = "1b",  # 2
-  Input_vol_YC_m3 = S9_1b_YC_in_per_tide, # 3 
-  Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S9$`1B_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S9$`1B_area_m2`) * 0.895, # 9
-  Inun_area_med_m2 = mean(Inun_S9$`1B_area_m2`) * 0.052, # 10
-  Inun_area_high_m2 = mean(Inun_S9$`1B_area_m2`) * 0.053 # 11
-) 
-
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 9", # 1
-  Floodplain = "1d",  # 2
+  Floodplain = "1d and 5a and 5c",  # 2
   Input_vol_YC_m3 = S9_1d_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S9$`1D_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S9$`1D_area_m2`) * 0.856, # 9
-  Inun_area_med_m2 = mean(Inun_S9$`1D_area_m2`) * 0.111, # 10
-  Inun_area_high_m2 = mean(Inun_S9$`1D_area_m2`) * 0.033 # 11
+  Inun_area_m2 = mean(Inun_S9$`1D_area_m2`) + mean(Inun_S9$`5A_area_m2`) + mean(Inun_S9$`5C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S9$`1D_area_m2`) * 0.856 + mean(Inun_S9$`5A_area_m2`) * 0.946 + mean(Inun_S9$`5C_area_m2`) * 0.098, # 9
+  Inun_area_med_m2 = mean(Inun_S9$`1D_area_m2`) * 0.111 + mean(Inun_S9$`5A_area_m2`) * 0.029 + mean(Inun_S9$`5C_area_m2`) * 0.3, # 10
+  Inun_area_high_m2 = mean(Inun_S9$`1D_area_m2`) * 0.033 + mean(Inun_S9$`5A_area_m2`) * 0.026 + mean(Inun_S9$`5C_area_m2`) * 0.601 # 11
 )  
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 9", # 1
-  Floodplain = "3a",  # 2
+  Floodplain = "3a and 5b",  # 2
   Input_vol_YC_m3 = S9_3a_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S9$`YCW_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S9$`YCW_area_m2`) * 0.91, # 9
-  Inun_area_med_m2 = mean(Inun_S9$`YCW_area_m2`) * 0.078, # 10
-  Inun_area_high_m2 = mean(Inun_S9$`YCW_area_m2`) * 0.011 # 11
+  Inun_area_m2 = mean(Inun_S9$`3A_area_m2`) + mean(Inun_S9$`5B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S9$`3A_area_m2`) * 0.91 + mean(Inun_S9$`5B_area_m2`) * 0.896, # 9
+  Inun_area_med_m2 = mean(Inun_S9$`3A_area_m2`) * 0.078 + mean(Inun_S9$`5B_area_m2`) * 0.058, # 10
+  Inun_area_high_m2 = mean(Inun_S9$`3A_area_m2`) * 0.011 + mean(Inun_S9$`5B_area_m2`) * 0.046 # 11
 )  
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 9", # 1
-  Floodplain = "CCCPN",  # 2 - note this also includes 2a2 (not relevant in scenario 9 because it doesn't contain 2a2 but relevant in scenario 10 and 11)
+  Floodplain = "CCCPN",  # 2 
   Input_vol_YC_m3 = 0, # 3 
   Input_vol_other_m3 = S9_CCCPN_all_in_per_tide,  # 4 - all inflows here regardless of input channel
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S9$Nat_2aN_area_m2), # 8
   Inun_area_low_m2 = mean(Inun_S9$Nat_2aN_area_m2) * 0.026, # 9
   Inun_area_med_m2 = mean(Inun_S9$Nat_2aN_area_m2) * 0.711, # 10
@@ -2063,14 +1949,13 @@ dwdn <- dwdn %>% add_row(
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 9", # 1
-  Floodplain = "CCCPS",  # 2 - note this also includes 2a3 (not relevant in scenario 9 because it doesn't contain 2a3 but relevant in scenario 10 and 11)
+  Floodplain = "CCCPS",  # 2 
   Input_vol_YC_m3 = 0, # 3 
   Input_vol_other_m3 = S9_CCCPS_all_in_per_tide,  # 4 - all inputs regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S9$Nat_2AS_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S9$Nat_2AS_area_m2) * 0.135, # 9
-  Inun_area_med_m2 = mean(Inun_S9$Nat_2AS_area_m2) * 0.56, # 10
-  Inun_area_high_m2 = mean(Inun_S9$Nat_2AS_area_m2) * 0.306 # 11
+  Inun_area_m2 = mean(Inun_S9$Nat_2aS_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S9$Nat_2aS_area_m2) * 0.135, # 9
+  Inun_area_med_m2 = mean(Inun_S9$Nat_2aS_area_m2) * 0.56, # 10
+  Inun_area_high_m2 = mean(Inun_S9$Nat_2aS_area_m2) * 0.306 # 11
 )
 
 # fill with values specific to scenario 10
@@ -2079,7 +1964,6 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "1a",  # 2
   Input_vol_YC_m3 = 0, # 3 
   Input_vol_other_m3 = S10_1a_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S10$`1A_area_m2`), # 8
   Inun_area_low_m2 = mean(Inun_S10$`1A_area_m2`) * 0.78, # 9
   Inun_area_med_m2 = mean(Inun_S10$`1A_area_m2`) * 0.16, # 10
@@ -2088,98 +1972,68 @@ dwdn <- dwdn %>% add_row(
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 10", # 1
-  Floodplain = "CCCAN",  # 2
+  Floodplain = "CCCAN and CCCAS",  # 2
   Input_vol_YC_m3 = 0, # 3 
-  Input_vol_other_m3 = S10_CCCAN_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S10$NaturalNorth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S10$NaturalNorth_area_m2) * 0.105, # 9
-  Inun_area_med_m2 = mean(Inun_S10$NaturalNorth_area_m2) * 0.528, # 10
-  Inun_area_high_m2 = mean(Inun_S10$NaturalNorth_area_m2) * 0.367 # 11
+  Input_vol_other_m3 = S10_CCCAN_all_in_per_tide + S10_CCCAS_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S10$Natural_north_area_m2) + mean(Inun_S10$Natural_south_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S10$Natural_north_area_m2) * 0.105 + mean(Inun_S10$Natural_south_area_m2) * 0.121, # 9
+  Inun_area_med_m2 = mean(Inun_S10$Natural_north_area_m2) * 0.528 + mean(Inun_S10$Natural_south_area_m2) * 0.16, # 10
+  Inun_area_high_m2 = mean(Inun_S10$Natural_north_area_m2) * 0.367 + mean(Inun_S10$Natural_south_area_m2) * 0.719 # 11
 )
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 10", # 1
-  Floodplain = "CCCAS",  # 2
-  Input_vol_YC_m3 = 0, # 3 
-  Input_vol_other_m3 = S10_CCCAS_all_in_per_tide,  # 4 - all inputs regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S10$NaturalSouth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S10$NaturalSouth_area_m2) * 0.121, # 9
-  Inun_area_med_m2 = mean(Inun_S10$NaturalSouth_area_m2) * 0.16, # 10
-  Inun_area_high_m2 = mean(Inun_S10$NaturalSouth_area_m2) * 0.719 # 11
-)
-
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 10", # 1
-  Floodplain = "1c",  # 2
-  Input_vol_YC_m3 = S10_1c1b_YC_in_per_tide, # 3 
+  Floodplain = "1b and 1c",  # 2
+  Input_vol_YC_m3 = S10_1c1b_YC_in_per_tide + S10_1b_YC_in_per_tide, # 3 
   Input_vol_other_m3 = S10_1c_MR_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S10$`1C_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S10$`1C_area_m2`) * 0.883, # 9
-  Inun_area_med_m2 = mean(Inun_S10$`1C_area_m2`) * 0.074, # 10
-  Inun_area_high_m2 = mean(Inun_S10$`1C_area_m2`) * 0.043 # 11
+  Inun_area_m2 = mean(Inun_S10$`1C_area_m2`) + mean(Inun_S10$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$`1C_area_m2`) * 0.883 + mean(Inun_S10$`1B_area_m2`) * 0.895, # 9
+  Inun_area_med_m2 = mean(Inun_S10$`1C_area_m2`) * 0.074 + mean(Inun_S10$`1B_area_m2`) * 0.052, # 10
+  Inun_area_high_m2 = mean(Inun_S10$`1C_area_m2`) * 0.043 + mean(Inun_S10$`1B_area_m2`) * 0.053 # 11
 )  
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 10", # 1
-  Floodplain = "1b",  # 2
-  Input_vol_YC_m3 = S10_1b_YC_in_per_tide, # 3 
-  Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S10$`1B_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S10$`1B_area_m2`) * 0.895, # 9
-  Inun_area_med_m2 = mean(Inun_S10$`1B_area_m2`) * 0.052, # 10
-  Inun_area_high_m2 = mean(Inun_S10$`1B_area_m2`) * 0.053 # 11
-) 
-
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 10", # 1
-  Floodplain = "1d",  # 2
+  Floodplain = "1d and 5a and 5c",  # 2
   Input_vol_YC_m3 = S10_1d_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S10$`1D_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S10$`1D_area_m2`) * 0.856, # 9
-  Inun_area_med_m2 = mean(Inun_S10$`1D_area_m2`) * 0.111, # 10
-  Inun_area_high_m2 = mean(Inun_S10$`1D_area_m2`) * 0.033 # 11
+  Inun_area_m2 = mean(Inun_S10$`1D_area_m2`) + mean(Inun_S10$`5A_area_m2`) + mean(Inun_S10$`5C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$`1D_area_m2`) * 0.856 + mean(Inun_S10$`5A_area_m2`) * 0.945  + mean(Inun_S10$`5C_area_m2`) * 0.098, # 9
+  Inun_area_med_m2 = mean(Inun_S10$`1D_area_m2`) * 0.111 + mean(Inun_S10$`5A_area_m2`) * 0.029 + mean(Inun_S10$`5C_area_m2`) * 0.30, # 10
+  Inun_area_high_m2 = mean(Inun_S10$`1D_area_m2`) * 0.033 + mean(Inun_S10$`5A_area_m2`) * 0.026 + mean(Inun_S10$`5C_area_m2`) * 0.601 # 11
 )  
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 10", # 1
-  Floodplain = "3a",  # 2
+  Floodplain = "3a and 5b",  # 2
   Input_vol_YC_m3 = S10_3a_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S10$`YCW_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S10$`YCW_area_m2`) * 0.911, # 9
-  Inun_area_med_m2 = mean(Inun_S10$`YCW_area_m2`) * 0.078, # 10
-  Inun_area_high_m2 = mean(Inun_S10$`YCW_area_m2`) * 0.011 # 11
+  Inun_area_m2 = mean(Inun_S10$`3A_area_m2`) + mean(Inun_S10$`5B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$`3A_area_m2`) * 0.911 + mean(Inun_S10$`5B_area_m2`) * 0.897, # 9
+  Inun_area_med_m2 = mean(Inun_S10$`3A_area_m2`) * 0.078 + mean(Inun_S10$`5B_area_m2`) * 0.057, # 10
+  Inun_area_high_m2 = mean(Inun_S10$`3A_area_m2`) * 0.011 + mean(Inun_S10$`5B_area_m2`) * 0.046 # 11
 )  
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 10", # 1
-  Floodplain = "CCCPN",  # 2 - note this also includes 2a2 (not relevant in scenario 9 because it doesn't contain 2a2 but relevant in scenario 10 and 11)
+  Floodplain = "CCCPN and 2a2",  # 2 
   Input_vol_YC_m3 = 0, # 3 
   Input_vol_other_m3 = S10_CCCPN_all_in_per_tide,  # 4 - all inflows here regardless of input channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S10$Nat_2aN_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S10$Nat_2aN_area_m2) * 0.028, # 9
-  Inun_area_med_m2 = mean(Inun_S10$Nat_2aN_area_m2) * 0.705, # 10
-  Inun_area_high_m2 = mean(Inun_S10$Nat_2aN_area_m2) * 0.266 # 11
+  Inun_area_m2 = mean(Inun_S10$Nat_2aN_area_m2) + mean(Inun_S10$`2A2_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$Nat_2aN_area_m2) * 0.028 + mean(Inun_S10$`2A2_area_m2`) * 0.147, # 9
+  Inun_area_med_m2 = mean(Inun_S10$Nat_2aN_area_m2) * 0.705 + mean(Inun_S10$`2A2_area_m2`) * 0.698, # 10
+  Inun_area_high_m2 = mean(Inun_S10$Nat_2aN_area_m2) * 0.266 + mean(Inun_S10$`2A2_area_m2`) * 0.155 # 11
 )
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 10", # 1
-  Floodplain = "CCCPS",  # 2 - note this also includes 2a3 (not relevant in scenario 9 because it doesn't contain 2a3 but relevant in scenario 10 and 11)
+  Floodplain = "CCCPS and 2a3",  # 2 
   Input_vol_YC_m3 = 0, # 3 
   Input_vol_other_m3 = S10_CCCPS_all_in_per_tide,  # 4 - all inputs regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S10$Nat_2AS_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S10$Nat_2AS_area_m2) * 0.127, # 9
-  Inun_area_med_m2 = mean(Inun_S10$Nat_2AS_area_m2) * 0.563, # 10
-  Inun_area_high_m2 = mean(Inun_S10$Nat_2AS_area_m2) * 0.31 # 11
+  Inun_area_m2 = mean(Inun_S10$Nat_2aS_area_m2) + mean(Inun_S10$`2A3_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$Nat_2aS_area_m2) * 0.127  + mean(Inun_S10$`2A3_area_m2`) * 0.421, # 9
+  Inun_area_med_m2 = mean(Inun_S10$Nat_2aS_area_m2) * 0.563  + mean(Inun_S10$`2A3_area_m2`) * 0.453, # 10
+  Inun_area_high_m2 = mean(Inun_S10$Nat_2aS_area_m2) * 0.31   + mean(Inun_S10$`2A3_area_m2`) * 0.126 # 11
 )
 
 dwdn <- dwdn %>% add_row(
@@ -2187,8 +2041,7 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "2A1",  # 2 
   Input_vol_YC_m3 = 0, # 3 
   Input_vol_other_m3 = S10_2A1_in_per_tide,  # 4 - all inputs regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S10$Nat_2AS_area_m2), # 8
+  Inun_area_m2 = mean(Inun_S10$`2A1_area_m2`), # 8
   Inun_area_low_m2 = mean(Inun_S10$`2A1_area_m2`) * 0.132, # 9
   Inun_area_med_m2 = mean(Inun_S10$`2A1_area_m2`) * 0.746, # 10
   Inun_area_high_m2 = mean(Inun_S10$`2A1_area_m2`) * 0.121 # 11
@@ -2200,7 +2053,6 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "1a",  # 2
   Input_vol_YC_m3 = 0, # 3 
   Input_vol_other_m3 = S11_1a_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S11$`1A_area_m2`), # 8
   Inun_area_low_m2 = mean(Inun_S11$`1A_area_m2`) * 0.78, # 9
   Inun_area_med_m2 = mean(Inun_S11$`1A_area_m2`) * 0.16, # 10
@@ -2209,98 +2061,68 @@ dwdn <- dwdn %>% add_row(
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 11", # 1
-  Floodplain = "CCCAN",  # 2
+  Floodplain = "CCCAN and CCCAS",  # 2
   Input_vol_YC_m3 = 0, # 3 
-  Input_vol_other_m3 = S11_CCCAN_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S11$NaturalNorth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S11$NaturalNorth_area_m2) * 0.105, # 9
-  Inun_area_med_m2 = mean(Inun_S11$NaturalNorth_area_m2) * 0.528, # 10
-  Inun_area_high_m2 = mean(Inun_S11$NaturalNorth_area_m2) * 0.367 # 11
+  Input_vol_other_m3 = S11_CCCAN_all_in_per_tide + S11_CCCAS_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S11$Natural_north_area_m2) + mean(Inun_S11$Natural_south_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S11$Natural_north_area_m2) * 0.105 + mean(Inun_S11$Natural_south_area_m2) * 0.121, # 9
+  Inun_area_med_m2 = mean(Inun_S11$Natural_north_area_m2) * 0.528 + mean(Inun_S11$Natural_south_area_m2) * 0.159, # 10
+  Inun_area_high_m2 = mean(Inun_S11$Natural_north_area_m2) * 0.367 + mean(Inun_S11$Natural_south_area_m2) * 0.72 # 11
 )
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 11", # 1
-  Floodplain = "CCCAS",  # 2
-  Input_vol_YC_m3 = 0, # 3 
-  Input_vol_other_m3 = S11_CCCAS_all_in_per_tide,  # 4 - all inputs regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S11$NaturalSouth_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S11$NaturalSouth_area_m2) * 0.121, # 9
-  Inun_area_med_m2 = mean(Inun_S11$NaturalSouth_area_m2) * 0.159, # 10
-  Inun_area_high_m2 = mean(Inun_S11$NaturalSouth_area_m2) * 0.72 # 11
-)
-
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 11", # 1
-  Floodplain = "1c",  # 2
-  Input_vol_YC_m3 = S11_1c1b_YC_in_per_tide, # 3 
+  Floodplain = "1b and 1c",  # 2
+  Input_vol_YC_m3 = S11_1c1b_YC_in_per_tide + S11_1b_YC_in_per_tide, # 3 
   Input_vol_other_m3 = S11_1c_MR_in_per_tide,  # 4
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S11$`1C_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S11$`1C_area_m2`) * 0.883, # 9
-  Inun_area_med_m2 = mean(Inun_S11$`1C_area_m2`) * 0.073, # 10
-  Inun_area_high_m2 = mean(Inun_S11$`1C_area_m2`) * 0.043 # 11
+  Inun_area_m2 = mean(Inun_S11$`1C_area_m2`) + mean(Inun_S11$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$`1C_area_m2`) * 0.883 + mean(Inun_S11$`1B_area_m2`) * 0.895, # 9
+  Inun_area_med_m2 = mean(Inun_S11$`1C_area_m2`) * 0.073 + mean(Inun_S11$`1B_area_m2`) * 0.052, # 10
+  Inun_area_high_m2 = mean(Inun_S11$`1C_area_m2`) * 0.043 + mean(Inun_S11$`1B_area_m2`) * 0.053 # 11
 )  
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 11", # 1
-  Floodplain = "1b",  # 2
-  Input_vol_YC_m3 = S11_1b_YC_in_per_tide, # 3 
-  Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S11$`1B_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S11$`1B_area_m2`) * 0.895, # 9
-  Inun_area_med_m2 = mean(Inun_S11$`1B_area_m2`) * 0.052, # 10
-  Inun_area_high_m2 = mean(Inun_S11$`1B_area_m2`) * 0.053 # 11
-) 
-
-dwdn <- dwdn %>% add_row(
-  Scenario = "Scenario 11", # 1
-  Floodplain = "1d",  # 2
+  Floodplain = "1d and 5a and 5c",  # 2
   Input_vol_YC_m3 = S11_1d_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S11$`1D_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S11$`1D_area_m2`) * 0.856, # 9
-  Inun_area_med_m2 = mean(Inun_S11$`1D_area_m2`) * 0.111, # 10
-  Inun_area_high_m2 = mean(Inun_S11$`1D_area_m2`) * 0.033 # 11
+  Inun_area_m2 = mean(Inun_S11$`1D_area_m2`) + mean(Inun_S11$`5A_area_m2`) + mean(Inun_S11$`5C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$`1D_area_m2`) * 0.856 + mean(Inun_S11$`5A_area_m2`) * 0.946 + mean(Inun_S11$`5C_area_m2`) * 0.098, # 9
+  Inun_area_med_m2 = mean(Inun_S11$`1D_area_m2`) * 0.111 + mean(Inun_S11$`5A_area_m2`) * 0.028 + mean(Inun_S11$`5C_area_m2`) * 0.3, # 10
+  Inun_area_high_m2 = mean(Inun_S11$`1D_area_m2`) * 0.033 + mean(Inun_S11$`5A_area_m2`) * 0.026 + mean(Inun_S11$`5C_area_m2`) * 0.601 # 11
 )  
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 11", # 1
-  Floodplain = "3a",  # 2
+  Floodplain = "3a and 5b",  # 2
   Input_vol_YC_m3 = S11_3a_YC_in_per_tide, # 3 
   Input_vol_other_m3 = 0,  # 4 - no other inputs
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S11$`YCW_area_m2`), # 8
-  Inun_area_low_m2 = mean(Inun_S11$`YCW_area_m2`) * 0.911, # 9
-  Inun_area_med_m2 = mean(Inun_S11$`YCW_area_m2`) * 0.078, # 10
-  Inun_area_high_m2 = mean(Inun_S11$`YCW_area_m2`) * 0.011 # 11
+  Inun_area_m2 = mean(Inun_S11$`3A_area_m2`) + mean(Inun_S11$`5B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$`3A_area_m2`) * 0.911  + mean(Inun_S11$`5B_area_m2`) * 0.897, # 9
+  Inun_area_med_m2 = mean(Inun_S11$`3A_area_m2`) * 0.078  + mean(Inun_S11$`5B_area_m2`) * 0.057, # 10
+  Inun_area_high_m2 = mean(Inun_S11$`3A_area_m2`) * 0.011  + mean(Inun_S11$`5B_area_m2`) * 0.046 # 11
 )  
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 11", # 1
-  Floodplain = "CCCPN",  # 2 - note this also includes 2a2 (not relevant in scenario 9 because it doesn't contain 2a2 but relevant in scenario 10 and 11)
+  Floodplain = "CCCPN and 2a2",  # 2 
   Input_vol_YC_m3 = 0, # 3 
   Input_vol_other_m3 = S11_CCCPN_all_in_per_tide,  # 4 - all inflows here regardless of input channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S11$Nat_2aN_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S11$Nat_2aN_area_m2) * 0.029, # 9
-  Inun_area_med_m2 = mean(Inun_S11$Nat_2aN_area_m2) * 0.703, # 10
-  Inun_area_high_m2 = mean(Inun_S11$Nat_2aN_area_m2) * 0.267 # 11
+  Inun_area_m2 = mean(Inun_S11$Nat_2aN_area_m2) + mean(Inun_S11$`2A2_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$Nat_2aN_area_m2) * 0.029 + mean(Inun_S11$`2A2_area_m2`) * 0.148, # 9
+  Inun_area_med_m2 = mean(Inun_S11$Nat_2aN_area_m2) * 0.703 + mean(Inun_S11$`2A2_area_m2`) * 0.694, # 10
+  Inun_area_high_m2 = mean(Inun_S11$Nat_2aN_area_m2) * 0.267 + mean(Inun_S11$`2A2_area_m2`) * 0.157 # 11
 )
 
 dwdn <- dwdn %>% add_row(
   Scenario = "Scenario 11", # 1
-  Floodplain = "CCCPS",  # 2 - note this also includes 2a3 (not relevant in scenario 9 because it doesn't contain 2a3 but relevant in scenario 10 and 11)
+  Floodplain = "CCCPS and 2a3",  # 2 
   Input_vol_YC_m3 = 0, # 3 
   Input_vol_other_m3 = S11_CCCPS_all_in_per_tide,  # 4 - all inputs regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
-  Inun_area_m2 = mean(Inun_S11$Nat_2AS_area_m2), # 8
-  Inun_area_low_m2 = mean(Inun_S11$Nat_2AS_area_m2) * 0.126, # 9
-  Inun_area_med_m2 = mean(Inun_S11$Nat_2AS_area_m2) * 0.564, # 10
-  Inun_area_high_m2 = mean(Inun_S11$Nat_2AS_area_m2) * 0.311 # 11
+  Inun_area_m2 = mean(Inun_S11$Nat_2aS_area_m2) + mean(Inun_S11$`2A3_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$Nat_2aS_area_m2) * 0.126 + mean(Inun_S11$`2A3_area_m2`) * 0.422, # 9
+  Inun_area_med_m2 = mean(Inun_S11$Nat_2aS_area_m2) * 0.564 + mean(Inun_S11$`2A3_area_m2`) * 0.451, # 10
+  Inun_area_high_m2 = mean(Inun_S11$Nat_2aS_area_m2) * 0.311 + mean(Inun_S11$`2A3_area_m2`) * 0.127 # 11
 )
 
 dwdn <- dwdn %>% add_row(
@@ -2308,11 +2130,21 @@ dwdn <- dwdn %>% add_row(
   Floodplain = "2A1",  # 2 
   Input_vol_YC_m3 = 0, # 3 
   Input_vol_other_m3 = S11_2A1_in_per_tide,  # 4 - all inputs regardless of channel
-  Input_conc_NOx_mgL = 0.05305, # 6
   Inun_area_m2 = mean(Inun_S11$`2A1_area_m2`), # 8
   Inun_area_low_m2 = mean(Inun_S11$`2A1_area_m2`) * 0.138, # 9
   Inun_area_med_m2 = mean(Inun_S11$`2A1_area_m2`) * 0.743, # 10
   Inun_area_high_m2 = mean(Inun_S11$`2A1_area_m2`) * 0.119 # 11
+)
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 11", # 1
+  Floodplain = "3B",  # 2 
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S11_CCW_in_per_tide,  # 4 - all inputs regardless of channel
+  Inun_area_m2 = mean(Inun_S11$`3B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$`3B_area_m2`) * 0.599, # 9
+  Inun_area_med_m2 = mean(Inun_S11$`3B_area_m2`) * 0.36, # 10
+  Inun_area_high_m2 = mean(Inun_S11$`3B_area_m2`) * 0.041 # 11
 )
 ```
 
@@ -2320,15 +2152,253 @@ Overall table calculations.
 
 ```{r summary_calcs_dw_dn}
 # mutate columns based on other column values and some generic values for high/med/low denitrification rates
-dwdn <- dwdn %>% mutate(
+dwdn053 <- dwdn %>% mutate(
                 Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.05305, # 6
                 Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
                 Denit_potential_kg_12hr = 
              (Inun_area_low_m2 * 3.726 + 
               Inun_area_med_m2 * 4.001 +
-              Inun_area_high_m2 * 3.239)/1000000*12, # 12 - / 1000000 is to convert from mg to kg, * 12 is to calculate over a 12 hour period
+              Inun_area_high_m2 * 3.239)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
                 Dw_Dn_denitrification = 
-               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Total_input_NOx_kg - Denit_potential_kg_12hr,
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
+                         .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+             )
+```
+
+#### 2.5.3 Calculate denitrification (Dw + Dn) over the 28 day model period
+
+-   To convert calculations above from tides to days, divide by 12.4167 and multiply by 24. Then multiply by 28 days to get totals for the 28 day model period. Sum this by floodplain each scenario and calculate totals across all floodplains.
+
+```{r model_period_denit_calcs}
+dwdn053totals <- dwdn053 %>% 
+  select(Scenario, Floodplain, Dw_Dn_denitrification) %>% 
+  mutate(Denit_28day = round(Dw_Dn_denitrification / 12.4167 * 24 * 28),0) %>% 
+  select(Scenario, Floodplain, Denit_28day) %>% 
+  mutate(Floodplain = case_when(Floodplain == "5c" ~ "Site 4, 8 & 10",
+                                Floodplain == "1c" ~ "Site 2 & 3",
+                                Floodplain == "1d" ~ "Site 4, 8 & 10",
+                                Floodplain == "3a" ~ "YW & Site 9",
+                              Floodplain == "CCCPN" ~ "CP N & Site 6",
+                              Floodplain == "CCCPS" ~ "CP S & Site 7",
+                              Floodplain == "1a" ~ "Site 1",
+                              Floodplain == "2A1" ~ "Site 5",
+                              Floodplain == "3B" ~ "CW",
+                              Floodplain == "CCCAN and CCCAS" ~ "CA N & CA S",
+                              Floodplain == "1d and 5a and 5c" ~ "Site 4, 8 & 10",
+                              Floodplain == "1b and 1c" ~ "Site 2 & 3",
+                              Floodplain == "3a and 5b" ~ "YW & Site 9",
+                              Floodplain == "CCCPN and 2a2" ~ "CP N & Site 6",
+                              Floodplain == "CCCPS and 2a3" ~ "CP S & Site 7",
+                                .default = "error")) %>% # rename columns of single floodplains to include the floodplains they're connected to in future scenarios so they can all group together when we pivot the table in the next step. Also rename to fit the standardised names (e.g. Site 1, Site 2) we use in the paper rather than the idiosyncratic local names (e.g., 1a, 3b)
+  pivot_wider(names_from = Floodplain, values_from = Denit_28day) %>% 
+  mutate(TotalDenit_28day = round(rowSums(.[2:10], na.rm = TRUE),0),
+         TotalDenit_year = round(TotalDenit_28day/28*365,0),
+         Total_inun_area_ha = round(case_when( # append inundation area data
+           Scenario == "Scenario 1" ~ mean(Inun_S1$`5C_area_m2`/10000),
+           Scenario == "Scenario 2" ~ mean(Inun_S2$`1C_area_m2`/10000),
+           Scenario == "Scenario 3" ~ mean(Inun_S3$`1A_area_m2`/10000),
+           Scenario == "Scenario 4" ~ mean(Inun_S4$`1D_area_m2`/10000),
+           Scenario == "Scenario 5" ~ mean(Inun_S5$NaturalNorth_area_m2 + Inun_S5$NaturalSouth_area_m2)/10000,
+           Scenario == "Scenario 6" ~ mean(Inun_S6$NaturalNorth_area_m2 + Inun_S6$NaturalSouth_area_m2 + Inun_S6$YCW_area_m2)/10000,
+           Scenario == "Scenario 7" ~ Inun_S7 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 8" ~ Inun_S8 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 9" ~ Inun_S9 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 10" ~ Inun_S10 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 11" ~ Inun_S11 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           .default = NA
+         ),1))
+
+write.csv(dwdn053totals, file = here("Output/csv/DwDn_calcs.csv"))
+```
+
+Denitrification / inundation area graph.
+
+```{r denit_inun_area_graph}
+DenitInunDwDn <- ggplot(dwdn053totals, aes(Total_inun_area_ha,TotalDenit_28day/28)) +
+  geom_point(size = 5) +
+  geom_smooth(method = "lm") +
+  #stat_cor(label.y = 1500, label.x = 100, aes(label = after_stat(rr.label)), size = 12) + 
+  xlab("Average area inundated per day (ha)") +
+  ylab("Average denitrification per day (kg)") +
+  theme_classic() +
+  theme(axis.title = element_text(size = 32),
+        axis.text = element_text(size = 28),
+        plot.margin = margin(1, 0.5, 0.5, 0.5, "cm"))
+DenitInunDwDn
+
+png(here("Output/fig/DenitInunDwDn.png"), width = 1200, height = 800, units = "px") 
+DenitInunDwDn
+dev.off()
+
+# quantify relationship between inun area per day and denitrification per day
+dwdn053totals <- dwdn053totals %>% mutate(
+  inun_denit_corr = TotalDenit_28day/28/Total_inun_area_ha
+)
+
+# summarise
+inun_denit_stats <- dwdn053totals %>%  
+  dplyr::select(TotalDenit_28day, Total_inun_area_ha, inun_denit_corr) %>% 
+  na.omit() %>% 
+  summarise(mean_corr = mean(inun_denit_corr),
+            SE_corr = sd(inun_denit_corr)/n())
+```
+
+#### 2.5.4 Denitrification (Dw + Dn) with different input values
+
+Also try different input values.
+
+Make these scientifically informed values:
+
+-   median NOx value in longitudinal water quality survey of coolum creek was 0.028.
+
+-   median NOx value measured at middle creek was 0.785.
+
+-   for good measure, also put values throughout this range: 0.076 (to align with water quality), 0.1, 0.35.
+
+-   therefore, our input values in ascending order are:
+
+    -   0.028
+
+    -   0.05305 (scenario above)
+
+    -   0.076
+
+    -   0.1
+
+    -   0.35
+
+    -   0.785
+
+-   Need to sub each of these into the following equation to get their values for low, medium and high elevations:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (NO3 (mg/L))) + 1.4374 + (0.0124\*Soil OC%))*
+
+-   With an input nitrate value of **0.028**, this then becomes:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.028)) + 1.4374+ (0.0124\*Soil OC%))*
+
+    By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+    High elevation: *denitrification, mg/m2/h = 1.985*
+
+    Medium elevation: *denitrification, mg/m2/h = 2.452*
+
+    Low elevation: *denitrification, mg/m2/h = 2.283*
+
+-   With an input nitrate value of **0.076**, this then becomes:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.076)) + 1.4374+ (0.0124\*Soil OC%))*
+
+    By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+    High elevation: *denitrification, mg/m2/h = 4.267*
+
+    Medium elevation: *denitrification, mg/m2/h = 5.271*
+
+    Low elevation: *denitrification, mg/m2/h = 4.908*
+
+-   With an input nitrate value of **0.1**, this then becomes:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.1)) + 1.4374+ (0.0124\*Soil OC%))*
+
+    By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+    High elevation: *denitrification, mg/m2/h = 5.267*
+
+    Medium elevation: *denitrification, mg/m2/h = 6.506*
+
+    Low elevation: *denitrification, mg/m2/h = 6.058*
+
+-   With an input nitrate value of **0.35**, this then becomes:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.35)) + 1.4374+ (0.0124\*Soil OC%))*
+
+    By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+    High elevation: *denitrification, mg/m2/h = 13.762*
+
+    Medium elevation: *denitrification, mg/m2/h = 17.000*
+
+    Low elevation: *denitrification, mg/m2/h = 15.828*
+
+-   With an input nitrate value of **0.785**, this then becomes:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.785)) + 1.4374+ (0.0124\*Soil OC%))*
+
+    By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+    High elevation: *denitrification, mg/m2/h = 25.564*
+
+    Medium elevation: *denitrification, mg/m2/h = 31.579*
+
+    Low elevation: *denitrification, mg/m2/h = 29.403*
+
+```{r Dw_dn_diff_input_values}
+# 0.028
+# mutate columns based on other column values and some generic values for high/med/low denitrification rates
+dwdn028 <- dwdn %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.028, # 6
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 2.283 + 
+              Inun_area_med_m2 * 2.452 +
+              Inun_area_high_m2 * 1.985)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
+                Dw_Dn_denitrification = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
+                         .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+)
+             
+dwdn076 <- dwdn %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.076, # 6
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 6.058 + 
+              Inun_area_med_m2 * 5.271 +
+              Inun_area_high_m2 * 4.267)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
+                Dw_Dn_denitrification = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
+                         .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+)
+
+dwdn1 <- dwdn %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.1, # 6
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 6.058 + 
+              Inun_area_med_m2 * 6.506 +
+              Inun_area_high_m2 * 5.267)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
+                Dw_Dn_denitrification = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
+                         .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+             )
+
+dwdn35 <- dwdn %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.35, # 6
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 15.828 + 
+              Inun_area_med_m2 * 17 +
+              Inun_area_high_m2 * 13.762)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
+                Dw_Dn_denitrification = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
+                         .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+             )
+
+dwdn785 <- dwdn %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.785, # 6
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 29.403 + 
+              Inun_area_med_m2 * 31.579 +
+              Inun_area_high_m2 * 25.564)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
+                Dw_Dn_denitrification = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
                          .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
              )
 ```

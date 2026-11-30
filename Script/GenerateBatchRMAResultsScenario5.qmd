@@ -547,25 +547,25 @@ FPElevs <- FPElevs %>% mutate(
 
 ### 5. Denitrification calculations
 
-The equation for denitrification in the Blue Heart is:
+The equation for denitrification (Dw + Dn) in the Blue Heart is:
 
-*Log10 (denitrification, mg/m2/h) = 0.6975 (log10 (NO3 (mg/L)) + 1.6030 + (0.0062\*Soil OC%))*
+*Log10 (denitrification, mg/m2/h) = 0.7667 (log10 (NO3 (mg/L)) + 1.4374 + (0.0124\*Soil OC%))*
 
 This can be rearranged as:
 
-*denitrification, mg/m2/h = 10\^(0.6975 (log10 (NO3 (mg/L))) + 1.6030 + (0.0062\*Soil OC%))*
+*denitrification, mg/m2/h = 10\^(0.7667 (log10 (NO3 (mg/L))) + 1.4374 + (0.0124\*Soil OC%))*
 
-Given we are taking the nitrate value as a constant of 0.05305, this then becomes:
+Given we are taking the input nitrate value as a constant of **0.0535**, this then becomes:
 
-*denitrification, mg/m2/h = 10\^(0.6975 (log10 (0.05305)) + 1.6030 + (0.0062\*Soil OC%))*
+*denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.05305)) + 1.4374+ (0.0124\*Soil OC%))*
 
 By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
 
-High elevation: *denitrification, mg/m2/h = 5.4814*
+High elevation: *denitrification, mg/m2/h = 3.239*
 
-Medium elevation: *denitrification, mg/m2/h = 6.0921*
+Medium elevation: *denitrification, mg/m2/h = 4.001*
 
-Low elevation: *denitrification, mg/m2/h = 5.8785*
+Low elevation: *denitrification, mg/m2/h = 3.726*
 
 So, to calculate the amount of denitrification occuring in each floodplain in each timestep, we can use the proportion of the inundated floodplain in each elevation class to multiply the area out by these numbers.
 
@@ -583,12 +583,12 @@ DenitTimestep <- alltime %>% select("Day", "Hour", contains("area")) %>% subset(
                           .default = Hour),
          Day = case_when(Hour == 0 ~ Day + 1,
                          .default = Day),
-         NNatDenit = NaturalNorth_area_m2*(as.numeric(FPElevs[1,4]/100))*5.8785/1000 + 
-           NaturalNorth_area_m2*(as.numeric(FPElevs[2,4]/100))*6.0921/1000 + 
-           NaturalNorth_area_m2*(as.numeric(FPElevs[3,4]/100))*5.4814/1000,
-         SNatDenit = NaturalSouth_area_m2*(as.numeric(FPElevs[1,5]/100))*5.8785/1000 + 
-           NaturalSouth_area_m2*(as.numeric(FPElevs[2,5]/100))*6.0921/1000 + 
-           NaturalSouth_area_m2*(as.numeric(FPElevs[3,5]/100))*5.4814/1000,
+         NNatDenit = NaturalNorth_area_m2*(as.numeric(FPElevs[1,4]/100))*3.726/1000 + 
+           NaturalNorth_area_m2*(as.numeric(FPElevs[2,4]/100))*4.001/1000 + 
+           NaturalNorth_area_m2*(as.numeric(FPElevs[3,4]/100))*3.239/1000,
+         SNatDenit = NaturalSouth_area_m2*(as.numeric(FPElevs[1,5]/100))*3.726/1000 + 
+           NaturalSouth_area_m2*(as.numeric(FPElevs[2,5]/100))*4.001/1000 + 
+           NaturalSouth_area_m2*(as.numeric(FPElevs[3,5]/100))*3.239/1000,
          TotalDenit = NNatDenit + SNatDenit,
          DateTime = as.POSIXct(paste0("2023-",floor((Day-31)/100-0.001)+2,"-",Day-31*(floor((Day-31)/100-0.001)+1)," ",floor(Hour),":",(Hour-floor(Hour))*60), "%Y-%m-%d %h:%M"))
 
