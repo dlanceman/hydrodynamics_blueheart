@@ -1,0 +1,287 @@
+---
+title: "Explore Hydrodynamics Raw Datasets"
+author: "Dana Lanceman"
+format: html
+editor: visual
+---
+
+## 1. Set up
+
+Load packages.
+
+```{r Packages}
+library(tidyverse)
+library(readxl)
+library(here)
+library(lubridate)
+```
+
+Load data.
+
+-   Properly format date/time data
+
+-   Filter flow based on data quality (water level data do not have data quality stated).
+
+    -   Data quality should be 1, 9, 10 (high quality data), 20 (fair quality) or 130 (unvalidated, but only way to get recent data)
+
+    -   This is currently filtered for both water level and discharge, but could remove the water level line given that we are mainly interested in discharge from this dataset
+
+```{r Data}
+# Water Level Data
+
+# Create a function for manipulating Water Level data as it comes in, including renaming the Water Level column, creating separate year/month/day/time columns and creating a date/time column in the correct format to be read as date/time
+
+LevelDateTime <- function(dat){
+  dat %>% 
+  rename(Level_m = `Water Level (m AHD)`) %>% 
+  mutate(Year = as.numeric(substr(Date, 8,11)), 
+         Month = substr(Date, 4,6),
+         MonthNum = case_when(Month == "Jan" ~ 1,
+                     Month == "Feb" ~ 2,
+                     Month == "Mar" ~ 3,
+                     Month == "Apr" ~ 4,
+                     Month == "May" ~ 5,
+                     Month == "Jun" ~ 6, 
+                     Month == "Jul" ~ 7,
+                     Month == "Aug" ~ 8,
+                     Month == "Sep" ~ 9,
+                     Month == "Oct" ~ 10,
+                     Month == "Nov" ~ 11,
+                     Month == "Dec" ~ 12),
+         Day = as.numeric(substr(Date, 1,2)),
+         Time = substr(Date, 13,17),
+         DateTime = as.POSIXct(paste0(Day, "-", MonthNum, "-", Year, " ", Time), format = "%d-%m-%Y %H:%M")) %>% 
+  subset(select = -c(Date, Site, Month, Time))
+}
+
+DunethinRock <- read_csv(here("Data/WaterLevel/DunethinRock.csv")) %>% LevelDateTime()
+PicnicPoint <- read_csv(here("Data/WaterLevel/PicnicPoint.csv"))  %>% LevelDateTime()
+StoneyWharf <- read_csv(here("Data/WaterLevel/StoneyWharf.csv"))  %>% LevelDateTime()
+VeeRd <- read_csv(here("Data/WaterLevel/VeeRd.csv"))  %>% LevelDateTime()
+SolarFarm <- read_csv(here("Data/WaterLevel/YandinaCoolumRdSolarFarm.csv")) %>% LevelDateTime()
+
+
+# Flow Data
+SouthMaroochyFlow <- read_csv(here("Data/Flow/141004B_South_Maroochy_River_at_Yandina.csv")) %>% 
+  mutate(DateTime = as.POSIXct(Time, format = "%d/%m/%Y %H:%M")) %>% 
+  subset(select = -c(Time)) %>% 
+  subset(Level_QC %in% c(1,9,10,20,130)) %>% 
+  subset(Discharge_QC %in% c(1,9,10,20,130))
+NorthMaroochyFlow <- read_csv(here("Data/Flow/141009A_NorthMaroochyRiveratEumundi.csv"))  %>% 
+  mutate(DateTime = as.POSIXct(Time, format = "%d/%m/%Y %H:%M")) %>% 
+  subset(select = -c(Time)) %>% 
+  subset(Level_QC %in% c(1,9,10,20,130)) %>% 
+  subset(Discharge_QC %in% c(1,9,10,20,130))
+```
+
+## 2. Basic exploration
+
+2023 January
+
+-   plot this period to match when we're modelling for currently.
+
+```{r Jan2023Exploration}
+ggplot(DunethinRock %>% subset(DateTime >= "2023-01-01 00:00:00") %>% 
+         subset(DateTime < "2023-02-02 00:00:00"), aes(DateTime, Level_m)) +
+  geom_line() +
+  geom_point()
+
+ggplot(PicnicPoint %>% subset(DateTime >= "2023-01-01 00:00:00") %>% 
+         subset(DateTime < "2023-02-02 00:00:00"), aes(DateTime, Level_m)) +
+  geom_line() +
+  geom_point()
+
+ggplot(StoneyWharf %>% subset(DateTime >= "2023-01-01 00:00:00") %>% 
+         subset(DateTime < "2023-02-02 00:00:00"), aes(DateTime, Level_m)) +
+  geom_line() +
+  geom_point()
+
+ggplot(SouthMaroochyFlow %>% subset(DateTime >= "2023-01-01 00:00:00") %>% 
+         subset(DateTime < "2023-02-02 00:00:00"), aes(DateTime, Discharge_cumecs)) +
+  geom_line() +
+  geom_point()
+
+ggplot(NorthMaroochyFlow %>% subset(DateTime >= "2023-01-01 00:00:00") %>% 
+         subset(DateTime < "2023-02-02 00:00:00"), aes(DateTime, Discharge_cumecs)) +
+  geom_line() +
+  geom_point()
+
+# plot main inflow for all of 2023
+
+ggplot(NorthMaroochyFlow %>% subset(DateTime >= "2023-01-01 00:00:00") %>% 
+         subset(DateTime < "2023-12-31 00:00:00"), aes(DateTime, Discharge_cumecs)) +
+  geom_line() +
+  geom_point()
+```
+
+2024 July to 2025 July (or shorter period for one station where data were not available until November)
+
+-   This is to align with the River Rd sites being opened up in August 2024 and Pilot Site in October 2024 to see if we're seeing any signal from that.
+
+```{r July2024Jul2025Exploration}
+ggplot(DunethinRock %>% subset(DateTime >= "2024-07-01 00:00:00") %>% 
+         subset(DateTime < "2025-07-01 00:00:00"), aes(DateTime, Level_m)) +
+  geom_line() +
+  geom_point()
+
+ggplot(PicnicPoint %>% subset(DateTime >= "2024-07-01 00:00:00") %>% 
+         subset(DateTime < "2025-07-01 00:00:00"), aes(DateTime, Level_m)) +
+  geom_line() +
+  geom_point()
+
+ggplot(StoneyWharf %>% subset(DateTime >= "2024-07-01 00:00:00") %>% 
+         subset(DateTime < "2025-07-01 00:00:00"), aes(DateTime, Level_m)) +
+  geom_line() +
+  geom_point()
+
+ggplot(VeeRd %>% subset(DateTime >= "2024-07-01 00:00:00") %>% 
+         subset(DateTime < "2025-07-01 00:00:00"), aes(DateTime, Level_m)) +
+  geom_line() +
+  geom_point()
+
+ggplot(SolarFarm %>% subset(DateTime >= "2024-07-01 00:00:00") %>% 
+         subset(DateTime < "2025-07-01 00:00:00"), aes(DateTime, Level_m)) +
+  geom_line() +
+  geom_point()
+
+ggplot(SouthMaroochyFlow %>% subset(DateTime >= "2024-07-01 00:00:00") %>% 
+         subset(DateTime < "2025-07-01 00:00:00"), aes(DateTime, Discharge_cumecs)) +
+  geom_line() +
+  geom_point()
+
+ggplot(NorthMaroochyFlow %>% subset(DateTime >= "2024-07-01 00:00:00") %>% 
+         subset(DateTime < "2025-07-01 00:00:00"), aes(DateTime, Discharge_cumecs)) +
+  geom_line() +
+  geom_point()
+```
+
+## 3. Generate flow (discharge) input dataset
+
+We need to combine a prepared inflow dataset based on the Eumundi (141009) Station gauge flow data and calculated inflows at each of five additional locations.
+
+Need to make sure we are using discharge (not velocity) for each!
+
+Then need to reformat into the correct format for RMA.
+
+```{r inflows_inputs}
+Eumundi <- read.csv(here("Data/Flow/2023_flow_input.csv")) # main inflows at gauge 141009a, from real data
+
+# calculated inflows:
+P0 <- read.csv(here("Data/Flow/Flow_vel_output_P0_2023.csv")) %>% filter(!is.na(Qflow_m3s)) # make sure this leaves 365 days, just filtering out a bunch of extra empty lines at the end
+P1 <- read.csv(here("Data/Flow/Flow_vel_output_P1_2023.csv")) %>% filter(!is.na(Qflow_m3s)) # make sure this leaves 365 days, just filtering out a bunch of extra empty lines at the end
+P2 <- read.csv(here("Data/Flow/Flow_vel_output_P2_2023.csv")) %>% filter(!is.na(Qflow_m3s)) # make sure this leaves 365 days, just filtering out a bunch of extra empty lines at the end
+P3 <- read.csv(here("Data/Flow/Flow_vel_output_P3_2023.csv")) %>% filter(!is.na(Qflow_m3s)) # make sure this leaves 365 days, just filtering out a bunch of extra empty lines at the end
+P4 <- read.csv(here("Data/Flow/Flow_vel_output_P4_2023.csv")) %>% filter(!is.na(Qflow_m3s)) # make sure this leaves 365 days, just filtering out a bunch of extra empty lines at the end
+
+# also input a .txt file that has the right format for the input flow data, so we can replace values in it but keep the right format
+flowtxt <- readLines(here("Data/Flow/2023_all.txt"))
+```
+
+Now, manipulate datasets to get data in the right format to input into the txt file.
+
+```{r manipulate_flow_data}
+# make new columns with data in scientific notation, as required by RMA
+# simultaneously create a new column which is the cumulative day (row number) and remove unneeded columns
+make_sci_not <- function(dataset){
+  dataset %>% 
+    mutate(Date = as.POSIXct(Date, format = "%d/%m/%Y", tz = "UTC")) %>% 
+    arrange(Date) %>% 
+    mutate(sci_Qflow = paste0("0",formatC(Qflow_m3s, format = "E", digits = 2)),
+           Day = row_number(.)) %>% 
+    select(-Vel_ms)
+}
+
+P0 <- P0 %>% 
+    mutate(Date = as.POSIXct(Date, format = "%d/%m/%Y", tz = "UTC")) %>% 
+    arrange(Date) %>% 
+    mutate(sci_Qflow = paste0("0",formatC(Qflow_m3s, format = "E", digits = 2)),
+           Day = row_number(.)) %>% 
+    select(-Vel_ms)
+
+P0 <- make_sci_not(P0)
+P1 <- make_sci_not(P1)
+P2 <- make_sci_not(P2)
+P3 <- make_sci_not(P3)
+P4 <- make_sci_not(P4)
+Eumundi <- Eumundi %>% mutate(sci_Qflow = paste0("0",formatC(Streamflow, format = "E", digits = 2))) # in a different format so do separately
+```
+
+Use these data to rewrite the txt file.
+
+```{r new_inflow_txt}
+# make a duplicate .txt to edit
+flowtxtnew <- flowtxt
+
+# insert Eumundi (this one should be the same as originally)
+for(i in 3:265){
+  flowtxtnew[i] <- paste0("QE   ",
+                       case_when(i-2 < 10 ~ "  ",
+                                 i-2 < 100 ~ " ",
+                                 .default = ""),
+                       i-2,
+                       "       ",
+                       Eumundi$sci_Qflow[i-2])
+}
+
+head(flowtxtnew)
+
+# insert P0
+for(i in 267:631){
+  flowtxtnew[i] <- paste0("QE   ",
+                       case_when(i-266 < 10 ~ "  ",
+                                 i-266 < 100 ~ " ",
+                                 .default = ""),
+                       i-266,
+                       "       ",
+                       P0$sci_Qflow[i-266])
+}
+
+# insert P1
+for(i in 633:997){
+  flowtxtnew[i] <- paste0("QE   ",
+                       case_when(i-632 < 10 ~ "  ",
+                                 i-632 < 100 ~ " ",
+                                 .default = ""),
+                       i-632,
+                       "       ",
+                       P1$sci_Qflow[i-632])
+}
+
+# insert P2
+for(i in 999:1363){
+  flowtxtnew[i] <- paste0("QE   ",
+                       case_when(i-998 < 10 ~ "  ",
+                                 i-998 < 100 ~ " ",
+                                 .default = ""),
+                       i-998,
+                       "       ",
+                       P2$sci_Qflow[i-998])
+}
+
+# insert P3
+for(i in 1365:1729){
+  flowtxtnew[i] <- paste0("QE   ",
+                       case_when(i-1364 < 10 ~ "  ",
+                                 i-1364 < 100 ~ " ",
+                                 .default = ""),
+                       i-1364,
+                       "       ",
+                       P3$sci_Qflow[i-1364])
+}
+
+# insert P4
+for(i in 1731:2095){
+  flowtxtnew[i] <- paste0("QE   ",
+                       case_when(i-1730 < 10 ~ "  ",
+                                 i-1730 < 100 ~ " ",
+                                 .default = ""),
+                       i-1730,
+                       "       ",
+                       P4$sci_Qflow[i-1730])
+}
+
+
+flowtxtnew
+
+writeLines(flowtxtnew, here("Output/2023_discharge_R.ELT"))
+```
