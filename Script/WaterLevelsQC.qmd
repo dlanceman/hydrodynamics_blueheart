@@ -173,6 +173,47 @@ M85_Upstream_1A <- read.csv.rma("0085", "1a_upstream") %>% TimeFormatModelData(.
 M85_PicnicPoint <- read.csv.rma("0085", "picnic_point") %>% TimeFormatModelData(.) %>% SubsetTimes(.)
 ```
 
+Import new data (with corrected inflows). These data have all calibration/validation locations in the one file, so we have to split them apart to work for the below analysis.
+
+```{r input_model_data}
+run0162 <- read.csv(here("Data/WaterLevel/RMA_outputs/run0162/AL_WLS_RUN162.csv"))
+# split into corresponding parts
+M162_Dunethin <- run0162 %>% 
+  select(TIME, X119) %>% 
+  rename(Time = TIME, Elevation = X119) %>% 
+  TimeFormatModelData(.) %>% SubsetTimes(.)
+
+M162_StoneyWharf <- run0162 %>% 
+  select(TIME, X749) %>% 
+  rename(Time = TIME, Elevation = X749) %>% 
+  TimeFormatModelData(.) %>% SubsetTimes(.)
+
+M162_Upstream_1A <- run0162 %>% 
+  select(TIME, X595) %>% 
+  rename(Time = TIME, Elevation = X595) %>% 
+  TimeFormatModelData(.) %>% SubsetTimes(.)
+
+M162_Downstream_1A <- run0162 %>% 
+  select(TIME, X695) %>% 
+  rename(Time = TIME, Elevation = X695) %>% 
+  TimeFormatModelData(.) %>% SubsetTimes(.)
+
+M162_1B <- run0162 %>% 
+  select(TIME, X373) %>% 
+  rename(Time = TIME, Elevation = X373) %>% 
+  TimeFormatModelData(.) %>% SubsetTimes(.)
+
+M162_WestCoolumBoatRamp <- run0162 %>% 
+  select(TIME, X462) %>% 
+  rename(Time = TIME, Elevation = X462) %>% 
+  TimeFormatModelData(.) %>% SubsetTimes(.)
+
+M162_PicnicPoint <- run0162 %>% 
+  select(TIME, X851) %>% 
+  rename(Time = TIME, Elevation = X851) %>% 
+  TimeFormatModelData(.) %>% SubsetTimes(.)
+```
+
 ## 4. Merge datasets at the same location
 
 To merge datasets, we will need to join based on similar date/time. Unfortunately, the times don't exactly line up, so given our model data are recorded every 15 mins, let's join based on a 15 min window of similarity (i.e., if two date/times from different datasets are within 15 mins of one another, they are considered more or less the same and are joined so that their water level observations can be compared)
@@ -205,19 +246,19 @@ ggsave(filename = here(str_c("Output/CompareWLGraphs/", Title, ".png")), device 
 Next, run this function for all locations.
 
 ```{r WaterLevelCompare}
-compare_WL_values(Downstream_1A, M82_Downstream_1A, "WaterLevel", "Elevation", "Downstream 1A")
+compare_WL_values(Downstream_1A, M162_Downstream_1A, "WaterLevel", "Elevation", "Downstream 1A")
 
-compare_WL_values(Upstream_1A, M82_Upstream_1A, "WaterLevel", "Elevation", "Upstream 1A")
+compare_WL_values(Upstream_1A, M162_Upstream_1A, "WaterLevel", "Elevation", "Upstream 1A")
 
-compare_WL_values(Dunethin, M82_Dunethin, "WaterLevel", "Elevation", "Dunethin Rock")
+compare_WL_values(Dunethin, M162_Dunethin, "WaterLevel", "Elevation", "Dunethin Rock")
 
-compare_WL_values(Solonist_1B, M82_1B, "WaterLevel", "Elevation", "1B Solonist")
+compare_WL_values(Solonist_1B, M162_1B, "WaterLevel", "Elevation", "1B Solonist")
 
-compare_WL_values(Heron_maybe_1B, M82_1B, "WaterLevel", "Elevation", "1B Heron")
+compare_WL_values(Heron_maybe_1B, M162_1B, "WaterLevel", "Elevation", "1B Heron")
 
-compare_WL_values(Stoney, M82_StoneyWharf, "WaterLevel", "Elevation", "Stoney Wharf")
+compare_WL_values(Stoney, M162_StoneyWharf, "WaterLevel", "Elevation", "Stoney Wharf")
 
-compare_WL_values(WestCoolumBoatRamp, M82_WestCoolumBoatRamp, "WaterLevel", "Elevation", "West Coolum Boat Ramp")
+compare_WL_values(WestCoolumBoatRamp, M162_WestCoolumBoatRamp, "WaterLevel", "Elevation", "West Coolum Boat Ramp")
 ```
 
 Also, compare water level phases by plotting both datasets against time for each location. Given there are many tides over our dataset, let's subset and check phase over a shorter time period (e.g., 1 week).
@@ -225,6 +266,51 @@ Also, compare water level phases by plotting both datasets against time for each
 Again, first create a function.
 
 Note that both this function and the below require you to edit the folder that you are saving into depending on which data you input (e.g. run0082 or run0085).
+
+This function is for looking at multiple model or observed datasets together. We'll primarily use the one below, that just compares one model dataset with one observed dataset.
+
+Also need to edit the dates of the week-long period we're looking at for calibration vs validation:
+
+-   calibration: filter(between(Time, as.POSIXct("2023-01-17 00:00:00", tz = "UTC"), as.POSIXct("2023-01-24 00:00:00", tz = "UTC"))
+
+-   validation: filter(between(Time, as.POSIXct("2023-05-08 00:00:00", tz = "UTC"), as.POSIXct("2023-05-15 00:00:00", tz = "UTC"))
+
+```{r WaterLevelPhaseFunction}
+compare_WL_phase <- function(RealData, ExtraData, ModelData, WaterLevelVarReal, WaterLevelVarExtra, WaterLevelVarModel, Title){
+# rolling join using data.table package
+# add extra Time columns
+dt1 <- as.data.table(RealData) %>% mutate(Time_x = Time)
+dt2 <- as.data.table(ModelData) %>% mutate(Time_y = Time)
+dt3 <- as.data.table(ExtraData) %>% mutate(Time_z = Time, WaterLevel_z = WaterLevel)
+ 
+setkey(dt1, Time)
+setkey(dt2, Time)
+setkey(dt3, Time)
+ 
+ # Perform a rolling join to find the nearest match
+ # roll = "nearest" finds the closest match, regardless of before/after
+result_dt <- dt2[dt1, roll = "nearest"]
+result_dt2 <- dt3[result_dt, roll = "nearest"]
+ 
+result_dt_long <- pivot_longer(result_dt2, cols = c(WaterLevelVarReal, WaterLevelVarExtra, WaterLevelVarModel), names_to = "source", values_to = "levels") %>% 
+  mutate(Time_numeric = as.numeric(Time)) %>% 
+  filter(between(Time, as.POSIXct("2023-01-17 00:00:00", tz = "UTC"), as.POSIXct("2023-01-24 00:00:00", tz = "UTC")))
+ 
+result_dt_long$source <- result_dt_long$source %>% factor(ordered = TRUE, levels = c(WaterLevelVarExtra, WaterLevelVarModel, WaterLevelVarReal))
+ 
+p <- ggplot(result_dt_long, aes(x = Time_numeric, y = levels, color = source)) +
+  geom_point(size = 0.5) +
+  geom_line() +
+  scale_color_manual(labels = c("Solonist", "Model", "Heron"), values = c("blue", "red", "yellow")) +
+  scale_x_datetime(date_labels = "%d-%m-%Y") +
+  ggtitle(Title) +
+  xlab("Date") +
+  ylab("Water Level")  +
+  labs(color = "")
+  
+ggsave(filename = here(str_c("Output/CompareWLPhase/", "run0162/Phase_", Title, ".png")), device = "png", plot = p, width = 6, height = 3)
+}
+```
 
 Function for just comparing one model and observed data.
 
@@ -244,7 +330,7 @@ result_dt <- dt2[dt1, roll = "nearest"]
  
 result_dt_long <- pivot_longer(result_dt, cols = c(WaterLevelVarReal, WaterLevelVarModel), names_to = "source", values_to = "levels") %>% 
   mutate(Time_numeric = as.numeric(Time)) %>% 
-  filter(between(Time, as.POSIXct("2023-05-08 00:00:00", tz = "UTC"), as.POSIXct("2023-05-15 00:00:00", tz = "UTC")))
+  filter(between(Time, as.POSIXct("2023-01-17 00:00:00", tz = "UTC"), as.POSIXct("2023-01-24 00:00:00", tz = "UTC")))
  
 result_dt_long$source <- result_dt_long$source %>% factor(ordered = TRUE, levels = c(WaterLevelVarModel, WaterLevelVarReal))
  
@@ -258,38 +344,40 @@ p <- ggplot(result_dt_long, aes(x = Time_numeric, y = levels, color = source)) +
   ylab("Water Level")  +
   labs(color = "")
   
-ggsave(filename = here(str_c("Output/CompareWLPhase/", "run0085/Phase_", Title, ".png")), device = "png", plot = p, width = 6, height = 3)
+ggsave(filename = here(str_c("Output/CompareWLPhase/", "run0162/Phase_", Title, ".png")), device = "png", plot = p, width = 6, height = 3)
 }
 ```
 
-Create plots for report. Substitute M82 in throughout to create those graphs (and change folder saving location above).
+Create plots for report. Substitute calibration/validation model number in throughout to create those graphs (and change folder saving location above).
 
 ```{r Report_Phase_Plots}
-compare_WL_phase1(Downstream_1A, M85_Downstream_1A, "WaterLevel", "Elevation", "Downstream 1A")
+compare_WL_phase1(Downstream_1A, M162_Downstream_1A, "WaterLevel", "Elevation", "Downstream Site 1")
 
-compare_WL_phase1(Upstream_1A, M85_Upstream_1A, "WaterLevel", "Elevation", "Upstream 1A")
+compare_WL_phase1(Upstream_1A, M162_Upstream_1A, "WaterLevel", "Elevation", "Upstream Site 1")
 
-compare_WL_phase1(Dunethin, M85_Dunethin, "WaterLevel", "Elevation","Dunethin Rock")
+compare_WL_phase1(Dunethin, M162_Dunethin, "WaterLevel", "Elevation","Dunethin Rock")
 
-compare_WL_phase1(Solonist_1B, M85_1B, "WaterLevel", "Elevation", "1B")
+#compare_WL_phase1(Solonist_1B, M162_1B, "WaterLevel", "Elevation", "1B")
 
-#compare_WL_phase(Solonist_1B, Heron_maybe_1B, M82_1B, "WaterLevel", "i.WaterLevel", "Elevation", "1B")
+compare_WL_phase(Solonist_1B, Heron_maybe_1B, M162_1B, "WaterLevel", "i.WaterLevel", "Elevation", "Site 2")
 
-compare_WL_phase1(Stoney, M85_StoneyWharf, "WaterLevel", "Elevation", "Stoney Wharf")
+compare_WL_phase1(Stoney, M162_StoneyWharf, "WaterLevel", "Elevation", "Stoney Wharf")
 
-#compare_WL_phase1(WestCoolumBoatRamp, M82_WestCoolumBoatRamp, "WaterLevel", "Elevation", "West Coolum Boat Ramp")
+#
+compare_WL_phase1(WestCoolumBoatRamp, M162_WestCoolumBoatRamp, "WaterLevel", "Elevation", "West Coolum Boat Ramp") # not relevant for validation (no validation data at this point)
 
-compare_WL_phase1(PicnicPointJ, M85_PicnicPoint, "WaterLevel", "Elevation", "Picnic Point")
+compare_WL_phase1(PicnicPointJ, M162_PicnicPoint, "WaterLevel", "Elevation", "Picnic Point")
 
 # accounting for potential offsets
 
-compare_WL_phase1(Downstream_1A + 0.3, M85_Downstream_1A, "WaterLevel", "Elevation", "Downstream 1A + 0.3")
+compare_WL_phase1(Downstream_1A + 0.3, M162_Downstream_1A, "WaterLevel", "Elevation", "Downstream Site 1 + 0.3")
 
-compare_WL_phase1(Upstream_1A + 0.15, M85_Upstream_1A, "WaterLevel", "Elevation", "Upstream 1A + 0.15")
+compare_WL_phase1(Upstream_1A + 0.15, M162_Upstream_1A, "WaterLevel", "Elevation", "Upstream Site 1 + 0.15")
 
-compare_WL_phase1(Solonist_1B + 0.1, M85_1B, "WaterLevel", "Elevation", "1B + 0.1")
+#compare_WL_phase1(Solonist_1B + 0.1, M162_1B, "WaterLevel", "Elevation", "1B + 0.1")
 
-#compare_WL_phase(Solonist_1B + 0.1, Heron_maybe_1B + 0.1, M82_1B, "WaterLevel", "i.WaterLevel", "Elevation", "1B + 0.1")
+#
+compare_WL_phase(Solonist_1B + 0.1, Heron_maybe_1B + 0.1, M162_1B, "WaterLevel", "i.WaterLevel", "Elevation", "Site 2 + 0.1")
 
 ```
 
@@ -336,23 +424,23 @@ print(rmse_manual)
 Now, run this function for each calibration location.
 
 ```{r RMSE_calibration}
-RMSE_obs_pred(Dunethin, M82_Dunethin, "WaterLevel", "Elevation","Dunethin Rock") # Dunethin rock observed data has a data gap after 5/2, so we can only use the period before that
+RMSE_obs_pred(Dunethin, M162_Dunethin, "WaterLevel", "Elevation","Dunethin Rock") # Dunethin rock observed data has a data gap after 5/2, so we can only use the period before that
 
-RMSE_obs_pred(Stoney, M82_StoneyWharf, "WaterLevel", "Elevation", "Stoney Wharf")
+RMSE_obs_pred(Stoney, M162_StoneyWharf, "WaterLevel", "Elevation", "Stoney Wharf")
 
-RMSE_obs_pred(WestCoolumBoatRamp, M82_WestCoolumBoatRamp, "WaterLevel", "Elevation", "West Coolum Boat Ramp")
+RMSE_obs_pred(WestCoolumBoatRamp, M162_WestCoolumBoatRamp, "WaterLevel", "Elevation", "West Coolum Boat Ramp")
 
-RMSE_obs_pred(PicnicPointJ, M82_PicnicPoint, "WaterLevel", "Elevation", "Picnic Point")
+RMSE_obs_pred(PicnicPointJ, M162_PicnicPoint, "WaterLevel", "Elevation", "Picnic Point")
 
 # accounting for potential offsets
 
-RMSE_obs_pred(Downstream_1A + 0.3, M82_Downstream_1A, "WaterLevel", "Elevation", "Downstream 1A + 0.3")
+RMSE_obs_pred(Downstream_1A + 0.3, M162_Downstream_1A, "WaterLevel", "Elevation", "Downstream 1A + 0.3")
 
-RMSE_obs_pred(Upstream_1A + 0.15, M82_Upstream_1A, "WaterLevel", "Elevation", "Upstream 1A + 0.15")
+RMSE_obs_pred(Upstream_1A + 0.15, M162_Upstream_1A, "WaterLevel", "Elevation", "Upstream 1A + 0.15")
 
-RMSE_obs_pred(Solonist_1B + 0.1, M82_1B, "WaterLevel", "Elevation", "1B + 0.1")
+RMSE_obs_pred(Solonist_1B + 0.1, M162_1B, "WaterLevel", "Elevation", "1B + 0.1")
 
-RMSE_obs_pred(Heron_maybe_1B + 0.1, M82_1B, "WaterLevel", "Elevation", "1B + 0.1")
+RMSE_obs_pred(Heron_maybe_1B + 0.1, M162_1B, "WaterLevel", "Elevation", "1B + 0.1")
 ```
 
 Also run this function for each validation location (make sure you edit the function to the appropriate time period first, as commented in the function).
@@ -478,4 +566,75 @@ ggplot() +
         legend.text = element_text(size = 30)) +
   ylim(-0.5,1.25)
 dev.off()
+```
+
+## 7. Inflow method QA/QC
+
+Also test how accurate our inflow calculation method was by comparing inflows calculated for the station 141009a to the actual dataset at that point.
+
+```{r input data}
+eumundi_orig <- read.csv(here("Data/Flow/141009A_NorthMaroochyRiveratEumundi.csv")) # this should ideally be the csv version of the text file that is already summarised by day.
+eumundi_est <- read.csv(here("Data/Flow/Estimated_Flow_vel_output_141009A.csv"))
+
+model_flow <- read.csv(here("Data/Flow/2023_flow_input.csv"))
+```
+
+Align their date/times, merge datasets and compare.
+
+Eumundi original is a dataset from 1982, whereas the estimate is only from 2022, so clip the original to this shorter timeframe.
+
+Eumundi original has multiple values per day whereas the estimate only has one, so average per day.
+
+```{r manipulate}
+eumundi_orig_mani <- eumundi_orig %>% 
+  mutate(Time = as.POSIXct(Time, format = "%d/%m/%Y %H:%M", tz = "UTC")) %>% 
+  filter(between(Time, as.POSIXct("2022-01-06 00:00:00", tz = "UTC"), as.POSIXct("2025-11-30 00:00:00", tz = "UTC"))) %>% 
+  mutate(
+  Date = as.Date(Time)) %>% 
+  group_by(Date) %>% 
+  summarise(Discharge_cumecs = mean(Discharge_cumecs, na.rm = TRUE))
+
+eumundi_est <- eumundi_est %>% mutate(Date = as.POSIXct(Date, format = "%d/%m/%Y", tz = "UTC")) # make it read dates as dates, not characters
+
+eumundi_all <- inner_join(eumundi_est, eumundi_orig_mani, by = join_by(Date))
+
+ggplot(eumundi_all, aes(x = Discharge_cumecs, y = Qflow_m3s)) +
+  geom_point() +
+  geom_smooth(method = "lm") +
+  xlab("Measured discharge (m3/s)") +
+  ylab("Estimated discharge (m3/s)") +
+  theme(axis.text = element_text(size = 20),
+        axis.title = element_text(size = 20)) 
+
+ggsave(here("Output/fig/inflow_similarity.png"), width = 2400, height = 1600, units = "px")
+
+# calculate maximum values in estimated dataset for 2023
+eumundi_est_sum <- eumundi_all %>% filter(between(Date, as.POSIXct("2023-01-01 00:00:00", tz = "UTC"), as.POSIXct("2023-12-31 00:00:00", tz = "UTC"))) %>% summarise(max_dis = max(Qflow_m3s), max_vel = max(Vel_ms), max_real_dis = max(Discharge_cumecs))
+
+ggplot(eumundi_all, aes(x = Date, y = Discharge_cumecs)) +
+  geom_point() +
+  geom_line()
+
+eumundi_all <- eumundi_all %>% mutate(measured_est_velocity = Discharge_cumecs / 65)
+
+# check how the model input data align with the averaged data
+# first manipulate the model input dataset
+model_flow <- model_flow %>% mutate(
+  Date = as.POSIXct(Date, format = "%d/%m/%Y", tz = "UTC"))
+
+eumundi_all_2023 <- inner_join(eumundi_all, model_flow)
+
+# plot model flow relationships 
+
+ggplot(eumundi_all_2023, aes(x = Streamflow, y = Discharge_cumecs)) +
+  geom_point() # well correlated
+
+ggplot(eumundi_all_2023, aes(x = Streamflow, y = measured_est_velocity)) +
+  geom_point() # one has the wrong magnitude...
+
+ggplot(eumundi_all_2023, aes(x = Streamflow, y = Vel_ms)) +
+  geom_point() # one has the wrong magnitude...
+
+ggplot(eumundi_all_2023, aes(x = Streamflow, y = Qflow_m3s)) +
+  geom_point() # sim order of magnitude
 ```
