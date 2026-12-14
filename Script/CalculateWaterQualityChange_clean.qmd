@@ -1,0 +1,2526 @@
+---
+title: "Calculating changes in water quality"
+author: "Dana Lanceman"
+format: html
+editor: visual
+editor_options: 
+  chunk_output_type: console
+---
+
+# Calculate changes in water quality
+
+This script takes inundation area time series output from other analyses to estimate the volume of water exchanged on an average tide, and therefore the average volume of water that would undergo denitrification and contribute to changed water quality in the channel.
+
+## 1. Inputs
+
+First, load relevant packages.
+
+```{r get_packages}
+library(tidyverse)
+library(here)
+library(pracma)
+library(lubridate)
+
+# also turn off scientific notation (personal preference)
+options(scipen = 999)
+```
+
+Next, input datasets. These are output from the GenerateBatchRMAResults scripts.
+
+Inundation data.
+
+S1, S2, etc refer to Scenario 1, Scenario 2, etc.
+
+```{r load_inundation_data}
+# make a function to keep relevant data - time related and inundation area data
+keeprelevant <- function(dataset){
+  dataset %>% 
+  dplyr::select(!contains("creek")) %>% 
+    dplyr::select(c("Timestep", "Day", "Hour", contains("area")))
+}
+
+Inun_S1 <- read_csv(here("Output/csv/run0086_summary.csv"))[,-1] %>% keeprelevant()
+Inun_S2 <- read_csv(here("Output/csv/run0083a_summary.csv"))[,-1] %>% keeprelevant()
+Inun_S3 <- read_csv(here("Output/csv/run0087_summary.csv"))[,-1] %>% keeprelevant()
+Inun_S4 <- read_csv(here("Output/csv/run0093a_summary.csv"))[,-1] %>% keeprelevant()
+Inun_S5 <- read_csv(here("Output/csv/run0089_summary.csv"))[,-1] %>% keeprelevant()
+Inun_S6 <- read_csv(here("Output/csv/run0082_summary.csv"))[,-1] %>% keeprelevant()
+Inun_S7 <- read_csv(here("Output/csv/run0090a_summary.csv"))[,-1] %>% keeprelevant()
+Inun_S8 <- read_csv(here("Output/csv/run0092a_summary.csv"))[,-1] %>% keeprelevant()
+```
+
+Flow velocity data (to calculate the amount of water exchanged in each tide & the proportion coming to Yandina creek compared to other creeks). These data were extracted from RMA results. I'm not inputting any data from the Southern Natural Area because all of its flows go to Coolum Creek and Maroochy River, so it's not relevant for our Yandina Creek calculations.
+
+Data are stored in the "flow" column and are in m3/s, so need to be converted appropriately to calculate total volumes.
+
+Note, I drew all continuity lines in the wrong direction, so flows entering a wetland are shown as negative values, and vice versa. These is reversed when calculating volumes with the negative sign below.
+
+```{r load_velocity_data}
+# function for keeping relevant flow cols & creating a flow column for total volume flowing for the full 15 mins 
+# also cut dataset to the middle 28 days used for modelling
+keeprelevantflow <- function(dataset){
+  dataset %>% 
+    dplyr::select("Time","Flow") %>% 
+    mutate(Flow_m3_15min = -Flow * 60 * 15,
+           Time = dmy_hm(Time)) %>% 
+    dplyr::filter(Time > "2023-01-17 00:00:00") %>% 
+    dplyr::filter(Time < "2023-02-14 00:00:00")
+}
+
+# scenario 1 (5C)
+scen1_5c_YC <- read_csv(here("Data/ModelFlow/scenario1/volumes_scen1_5c.csv")) %>% keeprelevantflow
+
+# scenario 2  (1c)
+scen2_1c_MR <- read_csv(here("Data/ModelFlow/scenario2/volumes_1c_mr_2.csv")) %>% keeprelevantflow
+scen2_1c_YC <- read_csv(here("Data/ModelFlow/scenario2/volumes_1c_yc_2.csv")) %>% keeprelevantflow
+
+# scenario 3 (1a)
+scen3_TL_cc <- read_csv(here("Data/ModelFlow/scenario3/volumes_1a_topleft.csv")) %>% keeprelevantflow
+scen3_TR_cc <- read_csv(here("Data/ModelFlow/scenario3/volumes_1a_topright.csv")) %>% keeprelevantflow
+scen3_BL_yc <- read_csv(here("Data/ModelFlow/scenario3/volumes_1a_bottomleft.csv")) %>% keeprelevantflow
+scen3_BR_yc <- read_csv(here("Data/ModelFlow/scenario3/volumes_1a_bottomright.csv")) %>% keeprelevantflow
+
+# scenario 4 (1D)
+scen4_1D_YC <- read_csv(here("Data/ModelFlow/scenario4/volumes_scen4_1d_top_all.csv")) %>% keeprelevantflow
+
+# scenario 5 (northern natural area)
+scen5_TM_cc <- read_csv(here("Data/ModelFlow/scenario5/volumes_nnat_middle_n_cc.csv")) %>% keeprelevantflow
+scen5_TR_cc <- read_csv(here("Data/ModelFlow/scenario5/volumes_nnat_right_n_cc.csv")) %>% keeprelevantflow
+scen5_S_yc <- read_csv(here("Data/ModelFlow/scenario5/volumes_nnat_s_yc.csv")) %>% keeprelevantflow
+
+# scenario 6 (1c, 3a and Nnat)
+scen6_1c_MR <- read_csv(here("Data/ModelFlow/scenario6/volumes_1c_bottom_mr.csv")) %>% keeprelevantflow
+scen6_1c_YC <- read_csv(here("Data/ModelFlow/scenario6/volumes_1c_top_yc.csv")) %>% keeprelevantflow
+
+scen6_3a_east_yc <- read_csv(here("Data/ModelFlow/scenario6/volumes_scen6_3a_east.csv")) %>% keeprelevantflow
+scen6_3a_south_yc <- read_csv(here("Data/ModelFlow/scenario6/volumes_scen6_3a_south.csv")) %>% keeprelevantflow
+scen6_3a_tl_yc <- read_csv(here("Data/ModelFlow/scenario6/volumes_scen6_3a_tl.csv")) %>% keeprelevantflow
+scen6_3a_top_yc <- read_csv(here("Data/ModelFlow/scenario6/volumes_scen6_3a_top_2.csv")) %>% keeprelevantflow
+
+scen6_Nnat_yc <- read_csv(here("Data/ModelFlow/scenario6/volumes_nnat_bottom_yc.csv")) %>% keeprelevantflow
+scen6_Nnat_TM_cc <- read_csv(here("Data/ModelFlow/scenario6/volumes_nnat_top_cc.csv")) %>% keeprelevantflow
+scen6_Nnat_TR_cc <- read_csv(here("Data/ModelFlow/scenario6/volumes_nnat_topeast_cc.csv")) %>% keeprelevantflow
+
+# scenario 7 (1a, 1b, 1c, 3a and Nnat)
+scen7_1c_MR <- read_csv(here("Data/ModelFlow/scenario7/volumes_1c_s_mr.csv")) %>% keeprelevantflow
+scen7_1c_YC <- read_csv(here("Data/ModelFlow/scenario7/volumes_1c_n_yc.csv")) %>% keeprelevantflow
+scen7_Nnat_yc <- read_csv(here("Data/ModelFlow/scenario7/volumes_nnat_s_yc.csv")) %>% keeprelevantflow
+scen7_Nnat_TM_cc <- read_csv(here("Data/ModelFlow/scenario7/volumes_nnat_n_cc.csv")) %>% keeprelevantflow
+scen7_Nnat_TR_cc <- read_csv(here("Data/ModelFlow/scenario7/volumes_nnat_east_cc.csv")) %>% keeprelevantflow
+scen7_TL_cc <- read_csv(here("Data/ModelFlow/scenario7/volumes_1a_topleft.csv")) %>% keeprelevantflow
+scen7_TR_cc <- read_csv(here("Data/ModelFlow/scenario7/volumes_1a_topright.csv")) %>% keeprelevantflow
+scen7_BL_yc <- read_csv(here("Data/ModelFlow/scenario7/volumes_1a_bottomleft.csv")) %>% keeprelevantflow
+scen7_BR_yc <- read_csv(here("Data/ModelFlow/scenario7/volumes_1a_bottomright.csv")) %>% keeprelevantflow
+
+scen7_1b_mid_yc <- read_csv(here("Data/ModelFlow/scenario7/volumes_scen7_1b_mid.csv")) %>% keeprelevantflow
+scen7_1b_top_yc <- read_csv(here("Data/ModelFlow/scenario7/volumes_scen7_1b_top.csv")) %>% keeprelevantflow
+scen7_3a_east_yc <- read_csv(here("Data/ModelFlow/scenario7/volumes_scen7_3a_east.csv")) %>% keeprelevantflow
+scen7_3a_south_yc <- read_csv(here("Data/ModelFlow/scenario7/volumes_scen7_3a_south.csv")) %>% keeprelevantflow
+scen7_3a_tl_yc <- read_csv(here("Data/ModelFlow/scenario7/volumes_scen7_3a_tl.csv")) %>% keeprelevantflow
+scen7_3a_top_yc <- read_csv(here("Data/ModelFlow/scenario7/volumes_scen7_3a_top.csv")) %>% keeprelevantflow
+
+
+
+# scenario 8 (1a, 1b, 1c/1b, 1d, 3a and Nnat)
+scen8_1c_MR <- read_csv(here("Data/ModelFlow/scenario8/volumes_1c_s_mr.csv")) %>% keeprelevantflow
+scen8_1c1b_YC <- read_csv(here("Data/ModelFlow/scenario8/volumes_1c1b_yc.csv")) %>% keeprelevantflow
+scen8_Nnat_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_nnat_bottom_yc.csv")) %>% keeprelevantflow
+scen8_Nnat_TM_cc <- read_csv(here("Data/ModelFlow/scenario8/volumes_nnat_top_cc.csv")) %>% keeprelevantflow
+scen8_Nnat_TR_cc <- read_csv(here("Data/ModelFlow/scenario8/volumes_nnat_east_cc.csv")) %>% keeprelevantflow
+scen8_TL_cc <- read_csv(here("Data/ModelFlow/scenario8/volumes_1a_topleft.csv")) %>% keeprelevantflow
+scen8_TR_cc <- read_csv(here("Data/ModelFlow/scenario8/volumes_1a_topright.csv")) %>% keeprelevantflow
+scen8_BL_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_1a_bottomleft.csv")) %>% keeprelevantflow
+scen8_BR_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_1a_bottomright.csv")) %>% keeprelevantflow
+
+scen8_1b_mid_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_1b_mid.csv")) %>% keeprelevantflow
+scen8_1b_top_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_1b_top.csv")) %>% keeprelevantflow
+scen8_1d_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_1d_all_check.csv")) %>% keeprelevantflow
+scen8_3a_east_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_3a_east.csv")) %>% keeprelevantflow
+scen8_3a_top_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_3a_top.csv")) %>% keeprelevantflow
+scen8_3a_tl_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_3a_tl.csv")) %>% keeprelevantflow
+scen8_3a_south_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_3a_bottom.csv")) %>% keeprelevantflow
+```
+
+## 2. Data analysis
+
+### 2.1 Change in in-channel water quality
+
+**NOTE WE ARE EXCLUDING THESE CHANNEL CALCULATIONS FOR THE PAPER. INCLUDED HERE FOR REFERENCE/COMPARISON IN THE CASE CHANNEL SOIL ORGANIC CARBON DATA WERE AVAILABLE AND PRESENCE OF AQUATIC VEGETATION WAS KNOWN.**
+
+If we assume that the channel is also undertaking denitrification, in addition to the floodplains, we need to calculate how much denitrification occurs within the channel.
+
+We know the area of the channel is 44600 m2. We know that denitrification acts on 0.5 m depth, so 22300 m3 of the water in the channel is undergoing denitrification. For the denitrification equation, we just need the area though.
+
+We will have to assume that we can take soil OC% as the low elevation value (even though it's a much lower elevation in the channel).
+
+Therefore, the denitrification equation is, with a 0.076 mg/L input and a value of 9 for soil organic carbon in low elevations:
+
+Log10 (denitrification, mg/m2/h) = 0.6975 (log10 (NO3 (mg/L)) + 1.6030 + (0.0062\*Soil OC%))
+
+Rearrange for denitrification and substitute numbers in:
+
+```{r channel_denitrification}
+10^(0.6975  * log10(0.076) + 1.6030  + (0.0062*9))
+
+# this is denitrification in mg/m2/g. We have an area of 44600 m2 and 12 hours, therefore:
+
+channel_denit_potential_mg <- 10^(0.6975 * log10(0.076) + 1.6030 + (0.0062*9)) * 44600 * 12 # this is the volume that the channel could denitrify
+channel_base_nit_vol_mg <- 44600 * 0.5 * 1000 * 0.076 # this is the volume of NOx actually contained in the channel (area x depth x multiplier x concentration). have to multiply the volume by 1000 to convert from m3 to L
+
+# calculate final NOx concnetration in the channel base - change in NOx volume over total volume in the base of the channel
+channel_base_nit_final_conc <- (channel_base_nit_vol_mg - channel_denit_potential_mg)/(44600*0.5*1000)
+
+# negative value, therefore with this denitrification rate, the channel could remove all nitrate in the base of the channel
+```
+
+Also calculate this for theoretical scenarios with input concentrations of 0.05305 and 0.1, respectively.
+
+```{r channel_denit_other_inputs}
+# input concentration of 0.05305
+channel_0.05305_denit_potential_mg <- 10^(0.6975 * (log(0.05305)) + 1.6030 + (0.0062*9)) * 44600 * 12 # this is the volume that the channel could denitrify
+channel_0.05305_base_nit_vol_mg <- 44600 * 0.5 * 1000 * 0.05305 # this is the volume of NOx actually contained in the channel (area x depth x multiplier x concentration). have to multiply the volume by 1000 to convert from m3 to L
+
+# calculate final NOx concnetration in the channel base - change in NOx volume over total volume in the base of the channel
+channel_0.05305_base_nit_final_conc <- (channel_0.05305_base_nit_vol_mg - channel_0.05305_denit_potential_mg)/(44600*0.5*1000)
+
+# this is negative, meaning the potential was greater than the volume. therefore reset the concentration to zero
+channel_0.05305_base_nit_final_conc <- 0
+
+
+# input concentration of 0.1
+channel_0.1_denit_potential_mg <- 10^(0.6975 * (log(0.1)) + 1.6030 + (0.0062*9)) * 44600 * 12 # this is the volume that the channel could denitrify
+channel_0.1_base_nit_vol_mg <- 44600 * 0.5 * 1000 * 0.1 # this is the volume of NOx actually contained in the channel (area x depth x multiplier x concentration). have to multiply the volume by 1000 to convert from m3 to L
+
+# calculate final NOx concnetration in the channel base - change in NOx volume over total volume in the base of the channel
+channel_0.1_base_nit_final_conc <- (channel_0.1_base_nit_vol_mg - channel_0.1_denit_potential_mg)/(44600*0.5*1000)
+```
+
+### 2.2 Change in floodplain water quality
+
+First, identify peaks and troughs in the area datasets - we'll use these to calculate the average volume of water exchange in each wetland each tide.
+
+-   use the findpeaks function in the pracma package to find peaks and troughs (negative peaks) in each series - these are the low and high tide volumes
+
+-   we care about all peaks and troughs, regardless of magnitude. Where it turns around represents a change in tide. However, sometimes the data jump a little around, and we don't want this many points to be identified as potential peaks. So need to have a small threshold value. Visually, it looks like all peaks and troughs are at the very least +-50 m3, and at least 20 timesteps apart between successive peaks or troughs, so let's make those the thresholds (this also creates a time series that always alternates between peaks and troughs, rather than multiple of one in a row, which wouldn't make sense).
+
+-   to standardise, end up using 54 as the number of peaks/troughs, as this is how many high/low tides are in the dataset, given each full tidal cycle lasts approximately 12 hours 25 minutes. To convert calculations below from tides to days, divide by 12.4167 and multiply by 24.
+
+First, test the method on a single dataset. One of the channel/floodplain connections at 1a in Scenario 3.
+
+```{r test_peaks_troughs}
+# visualise what a dataset looks like
+ggplot(scen3_TL_cc, aes(x = Time, y = Flow_m3_15min)) +
+  geom_line()
+# closer inspection of first 200 points
+ggplot(scen3_TL_cc[1:200,], aes(x = Time, y = Flow_m3_15min)) +
+  geom_line() 
+
+# identify peaks and troughs
+peaks <- findpeaks(scen3_TL_cc$Flow_m3_15min, minpeakheight = 50, minpeakdistance = 20)
+troughs <- -findpeaks(-scen3_TL_cc$Flow_m3_15min, minpeakheight = 50, minpeakdistance = 20) # feed in negative data to find troughs. making them negative again with the negative in front of the function
+
+# we actually care about volume exchange each tide, not difference in flow rate.
+# can use the number of peaks identified to determine the average input and output flow. input flow is summing all positive velocities (total volume in over the 28 days) and dividing by the number of peaks (number of high tides)
+positives <- scen3_TL_cc %>% dplyr::filter(Flow_m3_15min>0)
+negatives <- scen3_TL_cc %>% dplyr::filter(Flow_m3_15min<0)
+
+table2 <- tibble(ntides = nrow(peaks),
+                 tide_vol_in = sum(positives$Flow_m3_15min) / nrow(peaks),
+                 tide_vol_out = sum(negatives$Flow_m3_15min) / nrow(troughs),
+                 tide_net_exchange = tide_vol_in + tide_vol_out)
+
+    # also calculate the average duration of each high tide as the amount of time that denitrification can act on the water (the duration of low tides is the amount of time denitrification can act on water sitting on the wetland at low tide, so is also important). Each row in the positives/negatives dataframes represents 15 minutes, so divide the number of rows by 4 to get the number of hours, and then divide this by the number of peaks to get the average duration (in hours) of each high or low tide
+  table2$peaktime <- nrow(positives)/4/nrow(peaks)
+  table2$troughtime <- nrow(negatives)/4/nrow(troughs)
+  
+ggplot(Inun_S3[1:200,], aes(x = Timestep, y = `1A_area_m2`)) +
+  geom_line() 
+ggplot(scen3_TL_cc[1:200,], aes(x = Time, y = Flow_m3_15min)) +
+  geom_line() 
+```
+
+Make this into a function
+
+```{r peaks_function}
+peaks_function <- function(dataset){
+  # identify peaks and troughs
+  peaks <- findpeaks(dataset$Flow_m3_15min, minpeakheight = 50, minpeakdistance = 20)
+  troughs <- -findpeaks(-dataset$Flow_m3_15min, minpeakheight = 50, minpeakdistance = 20) # feed in negative data to find troughs. making them negative again with the negative in front of the function
+
+  # we care about volume exchange each tide
+  # can use the number of peaks identified to determine the average input and output flow. input flow is summing all positive velocities (total volume in over the 28 days) and dividing by the number of peaks (number of high tides)
+
+  positives <- dataset %>% dplyr::filter(Flow_m3_15min>0)
+  negatives <- dataset %>% dplyr::filter(Flow_m3_15min<0)
+
+  # standardise this. rather than dividing by the number of peaks and troughs, just divide by 54, or the expected number of high/low tides during this period. This means that datasets that sometimes don't have a tidal signal still get their tide_vol_in calculated as the average of tides with a tidal signal and tides without.
+  table2 <- tibble(ntides = nrow(peaks),
+                   tide_vol_in = sum(positives$Flow_m3_15min) / 54,
+                 tide_vol_out = sum(negatives$Flow_m3_15min) / 54,
+                 tide_net_exchange = tide_vol_in + tide_vol_out)
+  
+  return(table2)
+
+}
+```
+
+Now execute function for each dataset. Note, the function does not output plots, just the calculation of the difference between peaks and troughs. Would need to edit for it to do that.
+
+Calculate the proportion of exchanged volume occurring at Yandina Creek (compared to Coolum Creek).
+
+Create blocks for each scenario.
+
+Scenario 3 (test scenario)
+
+```{r execute_peaks_function_scenario_3}
+# scenario 3 - 1a
+S3_1a_CC1 <- peaks_function(scen3_TL_cc)
+S3_1a_CC2 <- peaks_function(scen3_TR_cc)
+S3_1a_YC1 <- peaks_function(scen3_BL_yc)
+S3_1a_YC2 <- peaks_function(scen3_BR_yc)
+
+S3_1a_CC_in_per_tide <- (S3_1a_CC1$tide_vol_in + S3_1a_CC2$tide_vol_in)
+S3_1a_YC_in_per_tide <- (S3_1a_YC1$tide_vol_in + S3_1a_YC2$tide_vol_in)
+S3_1a_CC_out_per_tide <- (S3_1a_CC1$tide_vol_out + S3_1a_CC2$tide_vol_out)
+S3_1a_YC_out_per_tide <- (S3_1a_YC1$tide_vol_out + S3_1a_YC2$tide_vol_out)
+
+S3_proportion_in_YC_1a <- (S3_1a_YC_in_per_tide)/
+  (S3_1a_YC_in_per_tide + S3_1a_CC_in_per_tide)
+S3_proportion_in_YC_1a 
+S3_proportion_out_YC_1a <- (S3_1a_YC_out_per_tide)/
+  (S3_1a_YC_out_per_tide + S3_1a_CC_out_per_tide)
+S3_proportion_out_YC_1a 
+
+
+# what is the average area inundated in any tide (average area inundated in general)
+
+mean(Inun_S3$`1A_area_m2`)
+# 19.8 ha
+```
+
+Scenario 1
+
+```{r peak_function_scen1}
+S1_5C_YC <- peaks_function(scen1_5c_YC)
+
+S1_5C_YC_in_per_tide <- S1_5C_YC$tide_vol_in
+S1_5C_YC_out_per_tide <- S1_5C_YC$tide_vol_out 
+```
+
+Scenario 2
+
+```{r execute_peaks_function_scenario_2}
+S2_1c_MR <- peaks_function(scen2_1c_MR)
+S2_1c_YC <- peaks_function(scen2_1c_YC)
+
+S2_1c_MR_in_per_tide <- S2_1c_MR$tide_vol_in
+S2_1c_YC_in_per_tide <- S2_1c_YC$tide_vol_in
+S2_1c_MR_out_per_tide <- S2_1c_MR$tide_vol_out
+S2_1c_YC_out_per_tide <- S2_1c_YC$tide_vol_out
+```
+
+Scenario 4
+
+```{r peaks_scen4}
+S4_1D_YC <- peaks_function(scen4_1D_YC)
+
+S4_1D_YC_in_per_tide <- S4_1D_YC$tide_vol_in
+S4_1D_YC_out_per_tide <- S4_1D_YC$tide_vol_out 
+```
+
+Scenario 5
+
+```{r peaks_scenario_5}
+# scenario 5 - CCCAN
+S5_CCCAN_CC1 <- peaks_function(scen5_TM_cc)
+S5_CCCAN_CC2 <- peaks_function(scen5_TR_cc)
+S5_CCCAN_YC <- peaks_function(scen5_S_yc)
+
+S5_CCCAN_CC_in_per_tide <- (S5_CCCAN_CC1$tide_vol_in + S5_CCCAN_CC2$tide_vol_in)
+S5_CCCAN_YC_in_per_tide <- S5_CCCAN_YC$tide_vol_in
+S5_CCCAN_CC_out_per_tide <- (S5_CCCAN_CC1$tide_vol_out + S5_CCCAN_CC2$tide_vol_out)
+S5_CCCAN_YC_out_per_tide <- S5_CCCAN_YC$tide_vol_out
+```
+
+Scenario 6
+
+```{r peaks_scenario_6}
+# scenario 6 - CCCAN
+S6_CCCAN_CC1 <- peaks_function(scen6_Nnat_TM_cc)
+S6_CCCAN_CC2 <- peaks_function(scen6_Nnat_TR_cc)
+S6_CCCAN_YC <- peaks_function(scen6_Nnat_yc)
+
+S6_CCCAN_CC_in_per_tide <- (S6_CCCAN_CC1$tide_vol_in + S6_CCCAN_CC2$tide_vol_in)
+S6_CCCAN_YC_in_per_tide <- S6_CCCAN_YC$tide_vol_in
+S6_CCCAN_CC_out_per_tide <- (S6_CCCAN_CC1$tide_vol_out + S6_CCCAN_CC2$tide_vol_out)
+S6_CCCAN_YC_out_per_tide <- S6_CCCAN_YC$tide_vol_out
+
+# scenario 6 - 3A
+S6_3A_east_YC <- peaks_function(scen6_3a_east_yc)
+S6_3A_south_YC <- peaks_function(scen6_3a_south_yc) 
+S6_3A_tl_YC <- peaks_function(scen6_3a_tl_yc)
+S6_3A_top_YC <- peaks_function(scen6_3a_top_yc) # not working?? and then makes the below all zero. troubleshoot below.
+
+#S6_3A_YC_in_per_tide <- S6_3A_east_YC$tide_vol_in + S6_3A_south_YC$tide_vol_in + S6_3A_tl_YC$tide_vol_in + S6_3A_top_YC$tide_vol_in
+#S6_3A_YC_out_per_tide <- S6_3A_east_YC$tide_vol_out + S6_3A_south_YC$tide_vol_out + S6_3A_tl_YC$tide_vol_out + S6_3A_top_YC$tide_vol_out
+
+# finish 3a in the troubleshooting chunk below!
+```
+
+Scenario 7
+
+```{r peaks_scenario_7}
+# scenario 7 - 1a
+S7_1a_CC1 <- peaks_function(scen7_TL_cc)
+S7_1a_CC2 <- peaks_function(scen7_TR_cc)
+S7_1a_YC1 <- peaks_function(scen7_BL_yc)
+S7_1a_YC2 <- peaks_function(scen7_BR_yc)
+
+S7_1a_CC_in_per_tide <- (S7_1a_CC1$tide_vol_in + S7_1a_CC2$tide_vol_in)
+S7_1a_YC_in_per_tide <- (S7_1a_YC1$tide_vol_in + S7_1a_YC2$tide_vol_in)
+S7_1a_CC_out_per_tide <- (S7_1a_CC1$tide_vol_out + S7_1a_CC2$tide_vol_out)
+S7_1a_YC_out_per_tide <- (S7_1a_YC1$tide_vol_out + S7_1a_YC2$tide_vol_out)
+
+# scenario 7 - 1c
+S7_1c_MR <- peaks_function(scen7_1c_MR)
+S7_1c_YC <- peaks_function(scen7_1c_YC)
+
+S7_1c_MR_in_per_tide <- S7_1c_MR$tide_vol_in
+S7_1c_YC_in_per_tide <- S7_1c_YC$tide_vol_in
+S7_1c_MR_out_per_tide <- S7_1c_MR$tide_vol_out 
+S7_1c_YC_out_per_tide <- S7_1c_YC$tide_vol_out
+
+# scenario 7 - CCCAN
+S7_CCCAN_CC1 <- peaks_function(scen7_Nnat_TM_cc)
+S7_CCCAN_CC2 <- peaks_function(scen7_Nnat_TR_cc)
+S7_CCCAN_YC <- peaks_function(scen7_Nnat_yc)
+
+S7_CCCAN_CC_in_per_tide <- (S7_CCCAN_CC1$tide_vol_in + S7_CCCAN_CC2$tide_vol_in)
+S7_CCCAN_YC_in_per_tide <- S7_CCCAN_YC$tide_vol_in
+S7_CCCAN_CC_out_per_tide <- (S7_CCCAN_CC1$tide_vol_out + S7_CCCAN_CC2$tide_vol_out)
+S7_CCCAN_YC_out_per_tide <- S7_CCCAN_YC$tide_vol_out
+
+# scenario 7 - 1b
+S7_1b_YC1 <- peaks_function(scen7_1b_mid_yc)
+#S7_1b_YC2 <- peaks_function(scen7_1b_top_yc) # doesn't work - troubleshoot below.
+
+#S7_1b_YC_in_per_tide <- S7_1b_YC1$tide_vol_in + S7_1b_YC2$tide_vol_in
+#S7_1b_YC_out_per_tide <- S7_1b_YC1$tide_vol_out + S7_1b_YC2$tide_vol_out
+
+# scenario 7 - 3a
+S7_3a_YC1 <- peaks_function(scen7_3a_east_yc)
+S7_3a_YC2 <- peaks_function(scen7_3a_south_yc) 
+S7_3a_YC3 <- peaks_function(scen7_3a_tl_yc)
+#S7_3a_YC4 <- peaks_function(scen7_3a_top_yc) # doesn't work - troubleshoot below
+
+#S7_3a_YC_in_per_tide <- S7_3a_YC1$tide_vol_in + S7_3a_YC2$tide_vol_in + S7_3a_YC3$tide_vol_in + S7_3a_YC4$tide_vol_in 
+#S7_3a_YC_out_per_tide <- S7_3a_YC1$tide_vol_out + S7_3a_YC2$tide_vol_out + S7_3a_YC3$tide_vol_out + S7_3a_YC4$tide_vol_out 
+```
+
+Scenario 8
+
+```{r peaks_scenario_8}
+# scenario 8 - 1a
+S8_1a_CC1 <- peaks_function(scen8_TL_cc)
+S8_1a_CC2 <- peaks_function(scen8_TR_cc)
+S8_1a_YC1 <- peaks_function(scen8_BL_yc)
+S8_1a_YC2 <- peaks_function(scen8_BR_yc)
+
+S8_1a_CC_in_per_tide <- (S8_1a_CC1$tide_vol_in + S8_1a_CC2$tide_vol_in)
+S8_1a_YC_in_per_tide <- (S8_1a_YC1$tide_vol_in + S8_1a_YC2$tide_vol_in)
+S8_1a_CC_out_per_tide <- (S8_1a_CC1$tide_vol_out + S8_1a_CC2$tide_vol_out)
+S8_1a_YC_out_per_tide <- (S8_1a_YC1$tide_vol_out + S8_1a_YC2$tide_vol_out)
+
+# scenario 8 - 1b
+S8_1b_YC1 <- peaks_function(scen8_1b_mid_yc)
+S8_1b_YC2 <- peaks_function(scen8_1b_top_yc) 
+
+S8_1b_YC_in_per_tide <- (S8_1b_YC1$tide_vol_in + S8_1b_YC2$tide_vol_in)
+S8_1b_YC_out_per_tide <- (S8_1b_YC1$tide_vol_out + S8_1b_YC2$tide_vol_out)
+
+# scenario 8- 1c 1b
+S8_1c_MR <- peaks_function(scen8_1c_MR)
+S8_1c1b_YC <- peaks_function(scen8_1c1b_YC)
+
+S8_1c_MR_in_per_tide <- S8_1c_MR$tide_vol_in
+S8_1c1b_YC_in_per_tide <- S8_1c1b_YC$tide_vol_in
+S8_1c_MR_out_per_tide <- S8_1c_MR$tide_vol_out 
+S8_1c1b_YC_out_per_tide <- S8_1c1b_YC$tide_vol_out
+
+# scenario 8 - 1d
+S8_1d_YC <- peaks_function(scen8_1d_yc)
+
+S8_1d_YC_in_per_tide <- S8_1d_YC$tide_vol_in
+S8_1d_YC_out_per_tide <- S8_1d_YC$tide_vol_out 
+
+# scenario 8 - 3a
+S8_3a_YC1 <- peaks_function(scen8_3a_east_yc)
+S8_3a_YC2 <- peaks_function(scen8_3a_south_yc)
+S8_3a_YC3 <- peaks_function(scen8_3a_tl_yc)
+#S8_3a_YC4 <- peaks_function(scen8_3a_top_yc) # doesn't work - troubleshoot below
+
+#S8_3a_YC_in_per_tide <- (S8_3a_YC1$tide_vol_in + S8_3a_YC2$tide_vol_in + S8_3a_YC3$tide_vol_in + S8_3a_YC4$tide_vol_in)
+#S8_3a_YC_out_per_tide <- (S8_3a_YC1$tide_vol_out + S8_3a_YC2$tide_vol_out + S8_3a_YC3$tide_vol_out + S8_3a_YC4$tide_vol_out)
+
+# scenario 8 - CCCAN
+S8_CCCAN_CC1 <- peaks_function(scen8_Nnat_TM_cc)
+S8_CCCAN_CC2 <- peaks_function(scen8_Nnat_TR_cc)
+S8_CCCAN_YC <- peaks_function(scen8_Nnat_yc)
+
+S8_CCCAN_CC_in_per_tide <- (S8_CCCAN_CC1$tide_vol_in + S8_CCCAN_CC2$tide_vol_in)
+S8_CCCAN_YC_in_per_tide <- S8_CCCAN_YC$tide_vol_in
+S8_CCCAN_CC_out_per_tide <- (S8_CCCAN_CC1$tide_vol_out + S8_CCCAN_CC2$tide_vol_out)
+S8_CCCAN_YC_out_per_tide <- S8_CCCAN_YC$tide_vol_out
+```
+
+Scenario 6 has some issues. Let's investigate these line by line in the next chunk.
+
+```{r scenario_6_troubleshoot}
+# investigate what's going on with scen6_3a_top_yc which isn't working above
+# visualise what a dataset looks like
+ggplot(scen6_3a_top_yc, aes(x = Time, y = Flow_m3_15min)) +
+  geom_line()
+# closer inspection of first 200 points
+ggplot(scen6_3a_top_yc[1:200,], aes(x = Time, y = Flow_m3_15min)) +
+  geom_line() 
+
+# identify peaks and troughs - issue was that peak heights are much smaller than our original parameter of 50 minpeakheight. remove this parameter and make it 2 instead.
+peaks <- findpeaks(scen6_3a_top_yc$Flow_m3_15min, minpeakheight = 2, minpeakdistance = 20)
+troughs <- -findpeaks(-scen6_3a_top_yc$Flow_m3_15min, minpeakheight = 2, minpeakdistance = 20) # feed in negative data to find troughs. making them negative again with the negative in front of the function
+
+# when calculating the size of each tide, need to account for the fact this dataset only picks up 26 tides where it should pick up roughly double that, because there are periods where there's little tidal action here. therefore, the average tide is half of what we calculate - accounted for by dividing by 2 for tide_vol_in and tide_vol_out, and peaktime and troughtime, below.
+positives <- scen6_3a_top_yc %>% dplyr::filter(Flow_m3_15min>0)
+negatives <- scen6_3a_top_yc %>% dplyr::filter(Flow_m3_15min<0)
+
+S6_3A_top_YC <- tibble(ntides = nrow(peaks),
+                 tide_vol_in = sum(positives$Flow_m3_15min) / 54,
+                 tide_vol_out = sum(negatives$Flow_m3_15min) / 54,
+                 tide_net_exchange = tide_vol_in + tide_vol_out)
+
+
+  
+# now do scen 6 3A calculations
+  
+S6_3A_YC_in_per_tide <- S6_3A_east_YC$tide_vol_in + S6_3A_south_YC$tide_vol_in + S6_3A_tl_YC$tide_vol_in + S6_3A_top_YC$tide_vol_in
+S6_3A_YC_out_per_tide <- S6_3A_east_YC$tide_vol_out + S6_3A_south_YC$tide_vol_out + S6_3A_tl_YC$tide_vol_out + S6_3A_top_YC$tide_vol_out
+```
+
+Troubleshoot scenario 7 too.
+
+```{r peaks_scen7_troubleshoot}
+# scenario 7 - 1b top
+
+# visualise what a dataset looks like - close to zero flow.
+ggplot(scen7_1b_top_yc, aes(x = Time, y = Flow_m3_15min)) +
+  geom_line()
+# closer inspection of first 200 points
+ggplot(scen7_1b_top_yc[1:200,], aes(x = Time, y = Flow_m3_15min)) +
+  geom_line() 
+
+# identify peaks and troughs. set minpeakheight at 0.05 since there is basically no flow. and meanpeakdistance at 30 (40 for peaks) since there are often a few peaks very close together
+peaks <- findpeaks(scen7_1b_top_yc$Flow_m3_15min, minpeakheight = 0.05, minpeakdistance = 40)
+troughs <- -findpeaks(-scen7_1b_top_yc$Flow_m3_15min, minpeakheight = 0.05, minpeakdistance = 30) # feed in negative data to find troughs. making them negative again with the negative in front of the function
+
+positives <- scen7_1b_top_yc %>% dplyr::filter(Flow_m3_15min>0)
+negatives <- scen7_1b_top_yc %>% dplyr::filter(Flow_m3_15min<0)
+
+S7_1b_YC2 <- tibble(ntides = nrow(peaks),
+                 tide_vol_in = sum(positives$Flow_m3_15min) / 54,
+                 tide_vol_out = sum(negatives$Flow_m3_15min) / 54,
+                 tide_net_exchange = tide_vol_in + tide_vol_out)
+  
+
+S7_1b_YC_in_per_tide <- S7_1b_YC1$tide_vol_in + S7_1b_YC2$tide_vol_in
+S7_1b_YC_out_per_tide <- S7_1b_YC1$tide_vol_out + S7_1b_YC2$tide_vol_out
+
+
+# scenario 7 - 3a top
+# visualise what a dataset looks like - very tiny flows & not many peaks
+ggplot(scen7_3a_top_yc, aes(x = Time, y = Flow_m3_15min)) +
+  geom_line()
+# closer inspection of first 200 points
+ggplot(scen7_3a_top_yc[1:200,], aes(x = Time, y = Flow_m3_15min)) +
+  geom_line() 
+
+# identify peaks and troughs. set minpeakheight at 0.01 since there is basically no flow. and meanpeakdistance at 40 since there are often a few peaks very close together
+peaks <- findpeaks(scen7_3a_top_yc$Flow_m3_15min, minpeakheight = 0.01, minpeakdistance = 40)
+troughs <- -findpeaks(-scen7_3a_top_yc$Flow_m3_15min, minpeakheight = 0.01, minpeakdistance = 40) # feed in negative data to find troughs. making them negative again with the negative in front of the function
+
+positives <- scen7_3a_top_yc %>% dplyr::filter(Flow_m3_15min>0)
+negatives <- scen7_3a_top_yc %>% dplyr::filter(Flow_m3_15min<0)
+
+# divide by 54 or the expected number of high/low tides rather than the actual number, since there are many cases where there are no tides
+S7_3a_YC4 <- tibble(ntides = nrow(peaks),
+                 tide_vol_in = sum(positives$Flow_m3_15min) / 54,
+                 tide_vol_out = sum(negatives$Flow_m3_15min) / 54,
+                 tide_net_exchange = tide_vol_in + tide_vol_out)
+
+# 3a overall calculations
+S7_3a_YC_in_per_tide <- S7_3a_YC1$tide_vol_in + S7_3a_YC2$tide_vol_in + S7_3a_YC3$tide_vol_in + S7_3a_YC4$tide_vol_in 
+S7_3a_YC_out_per_tide <- S7_3a_YC1$tide_vol_out + S7_3a_YC2$tide_vol_out + S7_3a_YC3$tide_vol_out + S7_3a_YC4$tide_vol_out 
+```
+
+Troubleshoot scenario 8.
+
+```{r scen8_peaks_troubleshoot}
+# scenario 8 - 3a top
+
+# visualise what a dataset looks like - small flows
+ggplot(scen8_3a_top_yc, aes(x = Time, y = Flow_m3_15min)) +
+  geom_line()
+# closer inspection of first 200 points
+ggplot(scen8_3a_top_yc[1:200,], aes(x = Time, y = Flow_m3_15min)) +
+  geom_line() 
+
+# identify peaks and troughs. small flows. try setting min peak height at 1.
+peaks <- findpeaks(scen8_3a_top_yc$Flow_m3_15min, minpeakheight = 1, minpeakdistance = 20)
+troughs <- -findpeaks(-scen8_3a_top_yc$Flow_m3_15min, minpeakheight = 1, minpeakdistance = 20) # feed in negative data to find troughs. making them negative again with the negative in front of the function
+
+positives <- scen8_3a_top_yc %>% dplyr::filter(Flow_m3_15min>0)
+negatives <- scen8_3a_top_yc %>% dplyr::filter(Flow_m3_15min<0)
+
+S8_3a_YC4 <- tibble(ntides = nrow(peaks),
+                 tide_vol_in = sum(positives$Flow_m3_15min) / 54,
+                 tide_vol_out = sum(negatives$Flow_m3_15min) / 54,
+                 tide_net_exchange = tide_vol_in + tide_vol_out)
+
+# 3a calculations
+S8_3a_YC_in_per_tide <- (S8_3a_YC1$tide_vol_in + S8_3a_YC2$tide_vol_in + S8_3a_YC3$tide_vol_in + S8_3a_YC4$tide_vol_in)
+S8_3a_YC_out_per_tide <- (S8_3a_YC1$tide_vol_out + S8_3a_YC2$tide_vol_out + S8_3a_YC3$tide_vol_out + S8_3a_YC4$tide_vol_out)
+```
+
+#### 2.2.1 Summary calculations for Dtot
+
+Create an output table summarising all information for each scenario.
+
+**Note for denitrification:**
+
+The equation for TOTAL denitrification (Dtot) in the Blue Heart is:
+
+*Log10 (denitrification, mg/m2/h) = 0.6975 (log10 (NO3 (mg/L)) + 1.6030 + (0.0062\*Soil OC%))*
+
+This can be rearranged as:
+
+*denitrification, mg/m2/h = 10\^(0.6975 (log10 (NO3 (mg/L))) + 1.6030 + (0.0062\*Soil OC%))*
+
+Given we are taking the input nitrate value as a constant of **0.076**, this then becomes:
+
+*denitrification, mg/m2/h = 10\^(0.6975 (log10 (0.076)) + 1.6030 + (0.0062\*Soil OC%))*
+
+By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+High elevation: *denitrification, mg/m2/h = 7.0435*
+
+Medium elevation: *denitrification, mg/m2/h = 7.8283*
+
+Low elevation: *denitrification, mg/m2/h = 7.5538*
+
+```{r Output_table_setup}
+# create an empty dataframe. commented out lines are lines we will calculate later based on other lines.
+df2 <- data.frame(Scenario = character(), # 1
+                 Floodplain = character(),  # 2
+                 Input_vol_YC_m3 = double(), # 3
+                 Input_vol_other_m3 = double(), # 4
+                 #Input_vol_total_m3 = double(), # 5
+                 Input_conc_NOx_mgL = double(),# 6
+                 #Total_input_NOx_kg = double(), # 7
+                 Inun_area_m2 = double(), # 8
+                 Inun_area_low_m2 = double(), # 9
+                 Inun_area_med_m2 = double(), # 10
+                 Inun_area_high_m2 = double(), # 11
+                 #Denit_potential_kg_12hr = double(), # 12
+                 #Final_wetland_NOx_kg = double(), # 13
+                 #Output_NOx_conc = double(), # 14 
+                 Output_vol_YC_m3 = double(), # 15
+                 Channel_vol_no_denit_m3 = double(), # 16
+                 Channel_vol_w_denit_m3 = double() #, # 17
+                 #Final_channel_NOx_conc = double() # 18
+                 ) 
+
+
+```
+
+Now add items to the output table based on each scenario.
+
+```{r Output_table_scenarios}
+
+# fill with values specific to scenario 1
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 1", # 1
+  Floodplain = "5c",  # 2
+  Input_vol_YC_m3 = S1_5C_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S1$`5C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S1$`5C_area_m2`) * 0.081, # 9
+  Inun_area_med_m2 = mean(Inun_S1$`5C_area_m2`) * 0.265, # 10
+  Inun_area_high_m2 = mean(Inun_S1$`5C_area_m2`) * 0.654, # 11
+  Output_vol_YC_m3 = -S1_5C_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+# fill with values specific to scenario 2
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 2", # 1
+  Floodplain = "1c",  # 2
+  Input_vol_YC_m3 = S2_1c_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S2_1c_MR_in_per_tide,  # 4 
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S2$`1C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S2$`1C_area_m2`) * 0.859, # 9
+  Inun_area_med_m2 = mean(Inun_S2$`1C_area_m2`) * 0.089, # 10
+  Inun_area_high_m2 = mean(Inun_S2$`1C_area_m2`) * 0.052, # 11
+  Output_vol_YC_m3 = -S2_1c_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+# fill with values specific to scenario 3
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 3", # 1
+  Floodplain = "1a",  # 2
+  Input_vol_YC_m3 = S3_1a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S3_1a_CC_in_per_tide,  # 4
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S3$`1A_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S3$`1A_area_m2`) * 0.763, # 9
+  Inun_area_med_m2 = mean(Inun_S3$`1A_area_m2`) * 0.177, # 10
+  Inun_area_high_m2 = mean(Inun_S3$`1A_area_m2`) * 0.06, # 11
+  Output_vol_YC_m3 = -S3_1a_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+# fill with values specific to scenario 4
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 4", # 1
+  Floodplain = "1d",  # 2
+  Input_vol_YC_m3 = S4_1D_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S4$`1D_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S4$`1D_area_m2`) * 0.845, # 9
+  Inun_area_med_m2 = mean(Inun_S4$`1D_area_m2`) * 0.122, # 10
+  Inun_area_high_m2 = mean(Inun_S4$`1D_area_m2`) * 0.032, # 11
+  Output_vol_YC_m3 = -S4_1D_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+# fill with values specific to scenario 5
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 5", # 1
+  Floodplain = "CCCAN",  # 2
+  Input_vol_YC_m3 = S5_CCCAN_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S5_CCCAN_CC_in_per_tide,  # 4
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S5$NaturalNorth_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.103, # 9
+  Inun_area_med_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.54, # 10
+  Inun_area_high_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.357, # 11
+  Output_vol_YC_m3 = -S5_CCCAN_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+# fill with values specific to scenario 6
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 6", # 1
+  Floodplain = "CCCAN",  # 2
+  Input_vol_YC_m3 = S6_CCCAN_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S6_CCCAN_CC_in_per_tide,  # 4
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S6$NaturalNorth_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.101, # 9
+  Inun_area_med_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.539, # 10
+  Inun_area_high_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.361, # 11
+  Output_vol_YC_m3 = -S6_CCCAN_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 6", # 1
+  Floodplain = "3a",  # 2
+  Input_vol_YC_m3 = S6_3A_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S6$YCW_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S6$YCW_area_m2) * 0.912, # 9
+  Inun_area_med_m2 = mean(Inun_S6$YCW_area_m2) * 0.077, # 10
+  Inun_area_high_m2 = mean(Inun_S6$YCW_area_m2) * 0.012, # 11
+  Output_vol_YC_m3 = -S6_3A_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+# fill with values specific to scenario 7
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 7", # 1
+  Floodplain = "1a",  # 2
+  Input_vol_YC_m3 = S7_1a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S7_1a_CC_in_per_tide,  # 4
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S7$`1A_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S7$`1A_area_m2`) * 0.777, # 9
+  Inun_area_med_m2 = mean(Inun_S7$`1A_area_m2`) * 0.163, # 10
+  Inun_area_high_m2 = mean(Inun_S7$`1A_area_m2`) * 0.06, # 11
+  Output_vol_YC_m3 = -S7_1a_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 7", # 1
+  Floodplain = "CCCAN",  # 2
+  Input_vol_YC_m3 = S7_CCCAN_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S7_CCCAN_CC_in_per_tide,  # 4
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S7$NaturalNorth_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.105, # 9
+  Inun_area_med_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.527, # 10
+  Inun_area_high_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.368, # 11
+  Output_vol_YC_m3 = -S7_CCCAN_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 7", # 1
+  Floodplain = "1c",  # 2
+  Input_vol_YC_m3 = S7_1c_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S7_1c_MR_in_per_tide,  # 4
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S7$`1C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S7$`1C_area_m2`) * 0.887, # 9
+  Inun_area_med_m2 = mean(Inun_S7$`1C_area_m2`) * 0.071, # 10
+  Inun_area_high_m2 = mean(Inun_S7$`1C_area_m2`) * 0.042, # 11
+  Output_vol_YC_m3 = -S7_1c_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 7", # 1
+  Floodplain = "3a",  # 2
+  Input_vol_YC_m3 = S7_3a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S7$`YCW_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S7$`YCW_area_m2`) * 0.914, # 9
+  Inun_area_med_m2 = mean(Inun_S7$`YCW_area_m2`) * 0.076, # 10
+  Inun_area_high_m2 = mean(Inun_S7$`YCW_area_m2`) * 0.011, # 11
+  Output_vol_YC_m3 = -S7_3a_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 7", # 1
+  Floodplain = "1b",  # 2
+  Input_vol_YC_m3 = S7_1b_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S7$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S7$`1B_area_m2`) * 0.901, # 9
+  Inun_area_med_m2 = mean(Inun_S7$`1B_area_m2`) * 0.049, # 10
+  Inun_area_high_m2 = mean(Inun_S7$`1B_area_m2`) * 0.050, # 11
+  Output_vol_YC_m3 = -S7_1b_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+# fill with values specific to scenario 8
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 8", # 1
+  Floodplain = "1a",  # 2
+  Input_vol_YC_m3 = S8_1a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S8_1a_CC_in_per_tide,  # 4
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S8$`1A_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`1A_area_m2`) * 0.895, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`1A_area_m2`) * 0.052, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`1A_area_m2`) * 0.053, # 11
+  Output_vol_YC_m3 = -S8_1a_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 8", # 1
+  Floodplain = "CCCAN",  # 2
+  Input_vol_YC_m3 = S8_CCCAN_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S8_CCCAN_CC_in_per_tide,  # 4
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S8$NaturalNorth_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.105, # 9
+  Inun_area_med_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.525, # 10
+  Inun_area_high_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.37, # 11
+  Output_vol_YC_m3 = -S8_CCCAN_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 8", # 1
+  Floodplain = "1c",  # 2
+  Input_vol_YC_m3 = S8_1c1b_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S8_1c_MR_in_per_tide,  # 4
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S8$`1C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`1C_area_m2`) * 0.884, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`1C_area_m2`) * 0.073, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`1C_area_m2`) * 0.043, # 11
+  Output_vol_YC_m3 = -S8_1c1b_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 8", # 1
+  Floodplain = "1b",  # 2
+  Input_vol_YC_m3 = S8_1b_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S8$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`1B_area_m2`) * 0.895, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`1B_area_m2`) * 0.052, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`1B_area_m2`) * 0.053, # 11
+  Output_vol_YC_m3 = -S8_1b_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 8", # 1
+  Floodplain = "1d",  # 2
+  Input_vol_YC_m3 = S8_1d_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S8$`1D_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`1D_area_m2`) * 0.853, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`1D_area_m2`) * 0.114, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`1D_area_m2`) * 0.033, # 11
+  Output_vol_YC_m3 = -S8_1d_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+
+df2 <- df2 %>% add_row(
+  Scenario = "Scenario 8", # 1
+  Floodplain = "3a",  # 2
+  Input_vol_YC_m3 = S8_3a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Input_conc_NOx_mgL = 0.076, # 6
+  Inun_area_m2 = mean(Inun_S8$`YCW_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.911, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.078, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.011, # 11
+  Output_vol_YC_m3 = -S8_3a_YC_out_per_tide, # 15
+  Channel_vol_no_denit_m3 = 55290, # 16
+  Channel_vol_w_denit_m3 = 22300)  # 17
+```
+
+Now do calculations for the table.
+
+Note, need to do the final channel concentration separately, so we can account for inputs from multiple wetlands.
+
+```{r Table_mutation}
+
+# mutate columns based on other column values and some generic values for high/med/low denitrification rates
+dft2 <- df2 %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 7.5538 + 
+              Inun_area_med_m2 * 7.8283 +
+              Inun_area_high_m2 * 7.0435)/1000000*12, # 12 - / 1000000 is to convert from mg to kg, * 12 is to calculate over a 12 hour period
+                Final_wetland_NOx_kg = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Total_input_NOx_kg - Denit_potential_kg_12hr,
+                         .default = 0), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+                Output_NOx_conc_mgL = (Final_wetland_NOx_kg*1000000) / (Input_vol_total_m3*1000) # 14 
+             )
+```
+
+#### 2.2.2 Also do this for Dw (natural denitrification)
+
+Dw excludes denitrification resulting from nitrification-denitrification processes, so represents the amount of NO3 removed from the water column directly.
+
+The equation for NATURAL denitrification (Dw) in the Blue Heart is:
+
+*Log10 (denitrification, mg/m2/h) = 0.7048 (log10 (NO3 (mg/L)) + 0.9286 + (0.0008\*Soil OC%))*
+
+This can be rearranged as:
+
+*denitrification, mg/m2/h = 10\^(0.7048 (log10 (NO3 (mg/L))) + 0.9286 + (0.0008\*Soil OC%))*
+
+Given we are taking the input nitrate value as a constant of **0.076**, this then becomes:
+
+*denitrification, mg/m2/h = 10\^(0.7048 (log10 (0.076)) + 0.9286 + (0.0008\*Soil OC%))*
+
+By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+High elevation: *denitrification, mg/m2/h = 1.3902*
+
+Medium elevation: *denitrification, mg/m2/h = 1.4093*
+
+Low elevation: *denitrification, mg/m2/h = 1.4028*
+
+We can go straight to the table mutation stage, as the earlier steps filling the rows of the table are independent of the denitrification equation.
+
+Note, need to do the final channel concentration separately, so we can account for inputs from multiple wetlands.
+
+```{r table_mutation}
+# mutate columns based on other column values and some generic values for high/med/low denitrification rates
+dfw2 <- df2 %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 1.4028 + 
+              Inun_area_med_m2 * 1.4093 +
+              Inun_area_high_m2 * 1.3902)/1000000*12, # 12 - / 1000000 is to convert from mg to kg, * 12 is to calculate over a 12 hour period
+                Final_wetland_NOx_kg = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Total_input_NOx_kg - Denit_potential_kg_12hr,
+                         .default = 0), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+                Output_NOx_conc_mgL = (Final_wetland_NOx_kg*1000000) / (Input_vol_total_m3*1000) # 14 
+             )
+```
+
+### 2.3 Resulting overall change in channel water quality
+
+Finally, combine all wetlands in each scenario to calculate the overall channel concentration.
+
+#### 2.3.1 For Dtot
+
+```{r final_WQ_calcs}
+dft3 <- dft2 %>% group_by(Scenario) %>% 
+  summarise(Output_NOx_kg = sum(Final_wetland_NOx_kg),
+            Total_output_vol_YC_m3 = sum(Output_vol_YC_m3),
+            Total_input_vol_m3 = sum(Input_vol_total_m3),
+            Channel_vol_no_denit_m3 = mean(Channel_vol_no_denit_m3), # all the same
+            Channel_vol_w_denit_m3 = mean(Channel_vol_w_denit_m3), # all the same
+            Input_conc_NOx_mgL = mean(Input_conc_NOx_mgL), # all the same
+  ) %>% 
+  mutate(Total_output_NOx_conc_mgL = (Output_NOx_kg*1000000) / (Total_input_vol_m3*1000)) # calculate overall output concentration over all FPs
+
+# add a line for scenario 0 - no floodplains, but still has potential in-channel denitrification
+# commenting this out for now since we're currently excluding in-channel denitrification
+
+#dft3 <- dft3 %>% add_row(Scenario = "Scenario 0",
+#                       Output_NOx_kg = 0,
+#                       Total_output_vol_YC_m3 = 0,
+#                       Total_input_vol_m3 = 0,
+#                       Channel_vol_no_denit_m3 = 55290,
+#                       Channel_vol_w_denit_m3 = 22300,
+#                       Input_conc_NOx_mgL = 0.076,
+#                       Total_output_NOx_conc_mgL = 0)
+
+dft3 <- dft3 %>% mutate(Final_channel_NOx_conc_mgL = 
+               (Channel_vol_no_denit_m3*1000 * Input_conc_NOx_mgL +
+               Channel_vol_w_denit_m3*1000 * Input_conc_NOx_mgL + # if assuming no in-channel denitrification, both parts of the channel get the same input NOx concentration. if want to include channel denitrification, replace Input_conc_NOx_mgL here with the below (channel_base_nit_final_conc)
+                 #channel_base_nit_final_conc +
+               Total_output_vol_YC_m3*1000 * Total_output_NOx_conc_mgL) / ((Channel_vol_no_denit_m3 + Channel_vol_w_denit_m3 + Total_output_vol_YC_m3)*1000))
+```
+
+#### 2.3.2 For Dw
+
+```{r final_WQ_calcs}
+dfw3 <- dfw2 %>% group_by(Scenario) %>% 
+  summarise(Output_NOx_kg = sum(Final_wetland_NOx_kg),
+            Total_output_vol_YC_m3 = sum(Output_vol_YC_m3),
+            Total_input_vol_m3 = sum(Input_vol_total_m3),
+            Channel_vol_no_denit_m3 = mean(Channel_vol_no_denit_m3), # all the same
+            Channel_vol_w_denit_m3 = mean(Channel_vol_w_denit_m3), # all the same
+            Input_conc_NOx_mgL = mean(Input_conc_NOx_mgL), # all the same
+  ) %>% 
+  mutate(Total_output_NOx_conc_mgL = (Output_NOx_kg*1000000) / (Total_input_vol_m3*1000)) # calculate overall output concentration over all FPs
+
+# add a line for scenario 0 - no floodplains, but still has potential in-channel denitrification
+# commenting this out for now since we're currently excluding in-channel denitrification
+
+#dfw3 <- dfw3 %>% add_row(Scenario = "Scenario 0",
+#                       Output_NOx_kg = 0,
+#                       Total_output_vol_YC_m3 = 0,
+#                       Total_input_vol_m3 = 0,
+#                       Channel_vol_no_denit_m3 = 55290,
+#                       Channel_vol_w_denit_m3 = 22300,
+#                       Input_conc_NOx_mgL = 0.076,
+#                       Total_output_NOx_conc_mgL = 0)
+
+dfw3 <- dfw3 %>% mutate(Final_channel_NOx_conc_mgL = 
+               (Channel_vol_no_denit_m3*1000 * Input_conc_NOx_mgL +
+               Channel_vol_w_denit_m3*1000 * Input_conc_NOx_mgL + # if assuming no in-channel denitrification, both parts of the channel get the same input NOx concentration. if want to include channel denitrification, replace Input_conc_NOx_mgL here with the below (channel_base_nit_final_conc)
+                 #channel_base_nit_final_conc +
+               Total_output_vol_YC_m3*1000 * Total_output_NOx_conc_mgL) / ((Channel_vol_no_denit_m3 + Channel_vol_w_denit_m3 + Total_output_vol_YC_m3)*1000),
+               Percentage_guideline_level = Final_channel_NOx_conc_mgL/0.015*100)
+```
+
+### 2.4 Try other nitrate inputs
+
+Also try for a couple other input nitrate concentrations.
+
+As a refresh, here is the denitrification equation again.
+
+*Log10 (denitrification, mg/m2/h) = 0.6975 (log10 (NO3 (mg/L)) + 1.6030 + (0.0062\*Soil OC%))*
+
+This can be rearranged as:
+
+*denitrification, mg/m2/h = 10\^(0.6975 (log10 (NO3 (mg/L))) + 1.6030 + (0.0062\*Soil OC%))*
+
+Given we are taking the input nitrate value as a constant of **0.1**, this then becomes:
+
+*denitrification, mg/m2/h = 10\^(0.6975 (log10 (0.1)) + 1.6030 + (0.0062\*Soil OC%))*
+
+By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+High elevation: *denitrification, mg/m2/h = 8.5294*
+
+Medium elevation: *denitrification, mg/m2/h = 9.4798*
+
+Low elevation: *denitrification, mg/m2/h = 9.1474*
+
+```{r water_quality_input_0.1}
+df4 <- df2 %>% 
+  mutate(Input_conc_NOx_mgL = 0.1)
+
+# mutate columns based on other column values and some generic values for high/med/low denitrification rates
+df4 <- df4 %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 9.1474 + 
+              Inun_area_med_m2 * 9.4798 +
+              Inun_area_high_m2 * 8.5294)/1000000*12, # 12 - / 1000000 is to convert from mg to kg, * 12 is to calculate over a 12 hour period
+                Final_wetland_NOx_kg = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Total_input_NOx_kg - Denit_potential_kg_12hr,
+                         .default = 0), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+                Output_NOx_conc_mgL = (Final_wetland_NOx_kg*1000000) / (Input_vol_total_m3*1000) # 14 
+             )
+
+df5 <- df4 %>% group_by(Scenario) %>% 
+  summarise(Output_NOx_kg = sum(Final_wetland_NOx_kg),
+            Total_output_vol_YC_m3 = sum(Output_vol_YC_m3),
+            Total_input_vol_m3 = sum(Input_vol_total_m3),
+            Channel_vol_no_denit_m3 = mean(Channel_vol_no_denit_m3), # all the same
+            Channel_vol_w_denit_m3 = mean(Channel_vol_w_denit_m3), # all the same
+            Input_conc_NOx_mgL = mean(Input_conc_NOx_mgL), # all the same
+  ) %>% 
+  mutate(Total_output_NOx_conc_mgL = (Output_NOx_kg*1000000) / (Total_input_vol_m3*1000)) # calculate overall output concentration over all FPs
+
+# add a line for scenario 0 - no floodplains, but still has potential in-channel denitrification
+
+df5 <- df5 %>% add_row(Scenario = "Scenario 0",
+                       Output_NOx_kg = 0,
+                       Total_output_vol_YC_m3 = 0,
+                       Total_input_vol_m3 = 0,
+                       Channel_vol_no_denit_m3 = 55290,
+                       Channel_vol_w_denit_m3 = 22300,
+                       Input_conc_NOx_mgL = 0.1,
+                       Total_output_NOx_conc_mgL = 0)
+
+df5 <- df5 %>% mutate(Final_channel_NOx_conc_mgL = 
+               (Channel_vol_no_denit_m3*1000 * Input_conc_NOx_mgL +
+               Channel_vol_w_denit_m3*1000 * 0 +
+               Total_output_vol_YC_m3*1000 * Total_output_NOx_conc_mgL) / ((Channel_vol_no_denit_m3 + Channel_vol_w_denit_m3 + Total_output_vol_YC_m3)*1000))
+```
+
+Also do with the input of 0.05305, which we used for the other parts of this paper. From the other script, we calculated the high/medium/low denitrifications with this input nitrate concentration as:
+
+High elevation: *denitrification, mg/m2/h = 5.4814*
+
+Medium elevation: *denitrification, mg/m2/h = 6.0921*
+
+Low elevation: *denitrification, mg/m2/h = 5.8785*
+
+```{r water_quality_input_0.05305}
+df6 <- df2 %>% 
+  mutate(Input_conc_NOx_mgL = 0.05305)
+
+# mutate columns based on other column values and some generic values for high/med/low denitrification rates
+df6 <- df6 %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 5.8785 + 
+              Inun_area_med_m2 * 6.0921 +
+              Inun_area_high_m2 * 5.4814)/1000000*12, # 12 - / 1000000 is to convert from mg to kg, * 12 is to calculate over a 12 hour period
+                Final_wetland_NOx_kg = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Total_input_NOx_kg - Denit_potential_kg_12hr,
+                         .default = 0), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+                Output_NOx_conc_mgL = (Final_wetland_NOx_kg*1000000) / (Input_vol_total_m3*1000) # 14 
+             )
+
+df7 <- df6 %>% group_by(Scenario) %>% 
+  summarise(Output_NOx_kg = sum(Final_wetland_NOx_kg),
+            Total_output_vol_YC_m3 = sum(Output_vol_YC_m3),
+            Total_input_vol_m3 = sum(Input_vol_total_m3),
+            Channel_vol_no_denit_m3 = mean(Channel_vol_no_denit_m3), # all the same
+            Channel_vol_w_denit_m3 = mean(Channel_vol_w_denit_m3), # all the same
+            Input_conc_NOx_mgL = mean(Input_conc_NOx_mgL), # all the same
+  ) %>% 
+  mutate(Total_output_NOx_conc_mgL = (Output_NOx_kg*1000000) / (Total_input_vol_m3*1000)) # calculate overall output concentration over all FPs
+
+# add a line for scenario 0 - no floodplains, but still has potential in-channel denitrification
+
+df7 <- df7 %>% add_row(Scenario = "Scenario 0",
+                       Output_NOx_kg = 0,
+                       Total_output_vol_YC_m3 = 0,
+                       Total_input_vol_m3 = 0,
+                       Channel_vol_no_denit_m3 = 55290,
+                       Channel_vol_w_denit_m3 = 22300,
+                       Input_conc_NOx_mgL = 0.05305,
+                       Total_output_NOx_conc_mgL = 0)
+
+df7 <- df7 %>% mutate(Final_channel_NOx_conc_mgL = 
+               (Channel_vol_no_denit_m3*1000 * Input_conc_NOx_mgL +
+               Channel_vol_w_denit_m3*1000 * 0 +
+               Total_output_vol_YC_m3*1000 * Total_output_NOx_conc_mgL) / ((Channel_vol_no_denit_m3 + Channel_vol_w_denit_m3 + Total_output_vol_YC_m3)*1000))
+```
+
+### 2.5 Using the water quality volume approach to calculate denitrification values
+
+For the earlier part of this paper, we calculated denitrification resulting from each scenario. This is different than the water quality calculations, as for water quality, we were focussing on Yandina Creek only so had to take into account volumes coming in and out of Yandina Creek, and only focussed on wetlands attached to Yandina Creek. However, denitrification just cares about the total volume coming into wetlands in each scenario. Therefore, we need volumes in and out of all wetlands from all creeks. We will also use the input NOx concentration of 0.05305 for this broader section (not 0.076). Also, the type of denitrification we will use for calculating floodplain denitrification is Dw + Dn, or natural denitrification (NOx to eventually N2) + nitrification-denitrificaiton (ammonium to NOx to eventually N2). This combined parameter accounts for all denitrification occuring in water and tide deposited sediments on floodplains, but excludes denitrification measured in experiments that was due to nitrate deliberately added.
+
+We also need to combine floodplain for calculations where inflows from one point on a channel reach multiple floodplains. This is because supply limitation calculations take inflows that can't differentiate which floodplain they end up in.
+
+Therefore need to group floodplains as follows:
+
+-   1a (Site 1)
+
+-   1b and 1c (Sites 2 and 3)
+
+-   2a1 (Site 5)
+
+-   2a2 (Site 6) and CCCPN (CP North)
+
+-   2a3 (Site 7) and CCCPS (CP South)
+
+-   3a (YW) and 5b (Site 9)
+
+-   3b (CW)
+
+-   1d and 5a and 5c (Sites 4, 8 and 10)
+
+-   CCCAN and S (CA North and South)
+
+#### 2.5.1 Input more data and generate associated input and outcome volumes
+
+First, need to input data for floodplains and scenarios not considered in the water quality section (because they relate to creeks other than Yandina Creek). Note you have to run all the code above to move into this section, as this section relies on functions and data specified there.
+
+```{r more_input_data}
+# inundation data
+Inun_S9 <- read_csv(here("Output/csv/run0139_summary.csv"))[,-1] %>% keeprelevant()
+Inun_S10 <- read_csv(here("Output/csv/run0154_summary.csv"))[,-1] %>% keeprelevant()
+Inun_S11 <- read_csv(here("Output/csv/run0156_summary.csv"))[,-1] %>% keeprelevant()
+
+# volumes going in/out of floodplains
+# note that floodplains not listed (5a, 5b, 5c, 2a3, 2a2) share entrances with other floodplains so are not listed separately as the below volume calculations include these, where relevant. 1D coveres 5A and 5C, 3A covers 5B, CCCPN covers 2A2, and CCCPS covers 2A3.
+
+# Snat for scenarios above
+scen5_Snat <- read_csv(here("Data/ModelFlow/scenario5/volumes_scen5_snat_all_20261111.csv")) %>% keeprelevantflow
+scen6_Snat <- read_csv(here("Data/ModelFlow/scenario6/volumes_scen6_snat_all_20261111.csv")) %>% keeprelevantflow
+scen7_Snat <- read_csv(here("Data/ModelFlow/scenario7/volumes_scen7_snat_all_20261111.csv")) %>% keeprelevantflow
+scen8_Snat <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_snat_all_20261111.csv")) %>% keeprelevantflow
+
+# scenario 9 (1a, 1b, 1c/1b, 1d, 3a, Nnat, Snat, Cccpn, Cccps)
+scen9_1c_MR <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1c_s_mr.csv")) %>% keeprelevantflow
+scen9_1c1b_YC <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1c1b_yc.csv")) %>% keeprelevantflow
+scen9_Nnat_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_nnat_bottom.csv")) %>% keeprelevantflow
+scen9_Nnat_TM_cc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_nnat_top.csv")) %>% keeprelevantflow
+scen9_Nnat_TR_cc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_nnat_east.csv")) %>% keeprelevantflow
+scen9_Snat <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_snat_all_20261111.csv")) %>% keeprelevantflow
+scen9_TL_cc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1a_tl.csv")) %>% keeprelevantflow
+scen9_TR_cc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1a_tr.csv")) %>% keeprelevantflow
+scen9_BL_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1a_bl.csv")) %>% keeprelevantflow
+scen9_BR_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1a_br.csv")) %>% keeprelevantflow
+
+scen9_1b_mid_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1b_mid.csv")) %>% keeprelevantflow
+scen9_1b_top_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1b_top.csv")) %>% keeprelevantflow
+scen9_1d_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1d_all_check.csv")) %>% keeprelevantflow
+scen9_3a_east_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_3a_east.csv")) %>% keeprelevantflow
+scen9_3a_top_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_3a_top.csv")) %>% keeprelevantflow
+scen9_3a_tl_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_3a_tl.csv")) %>% keeprelevantflow
+scen9_3a_south_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_3a_bottom.csv")) %>% keeprelevantflow
+scen9_cccpn_bl <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccpn_bl.csv")) %>% keeprelevantflow
+scen9_cccpn_east <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccpn_east.csv")) %>% keeprelevantflow
+scen9_cccpn_top <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccpn_top.csv")) %>% keeprelevantflow
+scen9_cccpn_tl <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccpn_tl.csv")) %>% keeprelevantflow
+scen9_cccps_bl <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccps_bl.csv")) %>% keeprelevantflow
+scen9_cccps_bottom <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccps_bottom.csv")) %>% keeprelevantflow
+scen9_cccps_tl <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccps_tl.csv")) %>% keeprelevantflow
+scen9_cccps_tr <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccps_tr_check.csv")) %>% keeprelevantflow
+
+# scenario 10 (1a, 1b, 1c/1b, 1d, 3a, Nnat, Snat, Cccpn, Cccps, 2a1)
+scen10_1c_MR <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_1c_s_mr.csv")) %>% keeprelevantflow
+scen10_1c1b_YC <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_1c1b_yc.csv")) %>% keeprelevantflow
+scen10_Nnat_yc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_nnat_bottom.csv")) %>% keeprelevantflow
+scen10_Nnat_TM_cc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_nnat_top.csv")) %>% keeprelevantflow
+scen10_Nnat_TR_cc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_nnat_east.csv")) %>% keeprelevantflow
+scen10_Snat <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_snat_all.csv")) %>% keeprelevantflow
+scen10_TL_cc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_1a_tl.csv")) %>% keeprelevantflow
+scen10_TR_cc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_1a_tr.csv")) %>% keeprelevantflow
+scen10_BL_yc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_1a_bl.csv")) %>% keeprelevantflow
+scen10_BR_yc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_1a_br.csv")) %>% keeprelevantflow
+
+scen10_1b_mid_yc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_1b_mid.csv")) %>% keeprelevantflow
+scen10_1b_top_yc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_1b_top.csv")) %>% keeprelevantflow
+scen10_1d_yc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_1d_all.csv")) %>% keeprelevantflow
+scen10_3a_east_yc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_3a_east.csv")) %>% keeprelevantflow
+scen10_3a_top_yc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_3a_top.csv")) %>% keeprelevantflow
+scen10_3a_tl_yc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_3a_tl.csv")) %>% keeprelevantflow
+scen10_3a_south_yc <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_3a_bottom.csv")) %>% keeprelevantflow
+scen10_cccpn_bl <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_cccpn_bl.csv")) %>% keeprelevantflow
+scen10_cccpn_east <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_cccpn_east.csv")) %>% keeprelevantflow
+scen10_cccpn_top <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_cccpn_top.csv")) %>% keeprelevantflow
+scen10_cccpn_tl <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_cccpn_tl.csv")) %>% keeprelevantflow
+scen10_cccps_bl <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_cccps_bl.csv")) %>% keeprelevantflow
+scen10_cccps_bottom <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_cccps_bottom.csv")) %>% keeprelevantflow
+scen10_cccps_tl <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_cccps_tl.csv")) %>% keeprelevantflow
+scen10_cccps_tr <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_cccps_east.csv")) %>% keeprelevantflow
+scen10_2a1 <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_2a1.csv")) %>% keeprelevantflow
+
+# scenario 11 (1a, 1b, 1c/1b, 1d, 3a, Nnat, Snat, Cccpn, Cccps, 2a1, 3b)
+scen11_1c_MR <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_1c_s_mr.csv")) %>% keeprelevantflow
+scen11_1c1b_YC <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_1c1b_yc.csv")) %>% keeprelevantflow
+scen11_Nnat_yc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_nnat_bottom.csv")) %>% keeprelevantflow
+scen11_Nnat_TM_cc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_nnat_top.csv")) %>% keeprelevantflow
+scen11_Nnat_TR_cc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_nnat_east.csv")) %>% keeprelevantflow
+scen11_Snat <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_snat_all.csv")) %>% keeprelevantflow
+scen11_TL_cc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_1a_tl.csv")) %>% keeprelevantflow
+scen11_TR_cc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_1a_tr.csv")) %>% keeprelevantflow
+scen11_BL_yc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_1a_bl.csv")) %>% keeprelevantflow
+scen11_BR_yc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_1a_br.csv")) %>% keeprelevantflow
+
+scen11_1b_mid_yc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_1b_mid.csv")) %>% keeprelevantflow
+scen11_1b_top_yc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_1b_top.csv")) %>% keeprelevantflow
+scen11_1d_yc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_1d_all.csv")) %>% keeprelevantflow
+scen11_3a_east_yc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_3a_east.csv")) %>% keeprelevantflow
+scen11_3a_top_yc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_3a_top.csv")) %>% keeprelevantflow
+scen11_3a_tl_yc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_3a_tl.csv")) %>% keeprelevantflow
+scen11_3a_south_yc <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_3a_bottom.csv")) %>% keeprelevantflow
+scen11_cccpn_bl <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_cccpn_bl.csv")) %>% keeprelevantflow
+scen11_cccpn_east <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_cccpn_east.csv")) %>% keeprelevantflow
+scen11_cccpn_top <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_cccpn_top.csv")) %>% keeprelevantflow
+scen11_cccpn_tl <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_cccpn_tl.csv")) %>% keeprelevantflow
+scen11_cccps_bl <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_cccps_bl.csv")) %>% keeprelevantflow
+scen11_cccps_bottom <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_cccps_bottom.csv")) %>% keeprelevantflow
+scen11_cccps_tl <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_cccps_tl.csv")) %>% keeprelevantflow
+scen11_cccps_tr <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_cccps_east.csv")) %>% keeprelevantflow
+scen11_2a1 <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_2a1.csv")) %>% keeprelevantflow
+scen11_3b <- read_csv(here("Data/ModelFlow/scenario11/volumes_scen11_ccw.csv")) %>% keeprelevantflow
+```
+
+Next, calculate input and output volumes using the methodology above. This time, we don't need to separate Yandina and Coolum Creek/Maroochy River - can just add all flows together.
+
+First, scenario 9.
+
+```{r Input_output_volumes_Scenario9}
+# scenario 9 - 1a
+S9_1a_CC1 <- peaks_function(scen9_TL_cc)
+S9_1a_CC2 <- peaks_function(scen9_TR_cc)
+S9_1a_YC1 <- peaks_function(scen9_BL_yc)
+S9_1a_YC2 <- peaks_function(scen9_BR_yc)
+
+S9_1a_all_in_per_tide <- (S9_1a_CC1$tide_vol_in + S9_1a_CC2$tide_vol_in + S9_1a_YC1$tide_vol_in + S9_1a_YC2$tide_vol_in)
+S9_1a_all_out_per_tide <- (S9_1a_CC1$tide_vol_out + S9_1a_CC2$tide_vol_out + S9_1a_YC1$tide_vol_out + S9_1a_YC2$tide_vol_out)
+
+# scenario 9 - 1b
+S9_1b_YC1 <- peaks_function(scen9_1b_mid_yc)
+S9_1b_YC2 <- peaks_function(scen9_1b_top_yc) 
+
+S9_1b_YC_in_per_tide <- (S9_1b_YC1$tide_vol_in + S9_1b_YC2$tide_vol_in)
+S9_1b_YC_out_per_tide <- (S9_1b_YC1$tide_vol_out + S9_1b_YC2$tide_vol_out)
+
+# scenario 9 - 1c 1b
+S9_1c_MR <- peaks_function(scen9_1c_MR)
+S9_1c1b_YC <- peaks_function(scen9_1c1b_YC)
+
+S9_1c_MR_in_per_tide <- S9_1c_MR$tide_vol_in # keep this separated because this is 1c on its own whereas the other is both.
+S9_1c1b_YC_in_per_tide <- S9_1c1b_YC$tide_vol_in
+S9_1c_MR_out_per_tide <- S9_1c_MR$tide_vol_out 
+S9_1c1b_YC_out_per_tide <- S9_1c1b_YC$tide_vol_out
+
+# scenario 9 - 1d
+S9_1d_YC <- peaks_function(scen9_1d_yc)
+
+S9_1d_YC_in_per_tide <- S9_1d_YC$tide_vol_in
+S9_1d_YC_out_per_tide <- S9_1d_YC$tide_vol_out 
+
+# scenario 9 - 3a
+S9_3a_YC1 <- peaks_function(scen9_3a_east_yc)
+S9_3a_YC2 <- peaks_function(scen9_3a_south_yc)
+S9_3a_YC3 <- peaks_function(scen9_3a_tl_yc)
+#S9_3a_YC4 <- peaks_function(scen9_3a_top_yc) # doesn't work - troubleshoot below
+
+#S9_3a_YC_in_per_tide <- (S9_3a_YC1$tide_vol_in + S9_3a_YC2$tide_vol_in + S9_3a_YC3$tide_vol_in + S9_3a_YC4$tide_vol_in)
+#S9_3a_YC_out_per_tide <- (S9_3a_YC1$tide_vol_out + S9_3a_YC2$tide_vol_out + S9_3a_YC3$tide_vol_out + S9_3a_YC4$tide_vol_out)
+
+# scenario 9 - CCCAN
+S9_CCCAN_CC1 <- peaks_function(scen9_Nnat_TM_cc)
+S9_CCCAN_CC2 <- peaks_function(scen9_Nnat_TR_cc)
+S9_CCCAN_YC <- peaks_function(scen9_Nnat_yc)
+
+S9_CCCAN_all_in_per_tide <- (S9_CCCAN_CC1$tide_vol_in + S9_CCCAN_CC2$tide_vol_in + S9_CCCAN_YC$tide_vol_in)
+S9_CCCAN_all_out_per_tide <- (S9_CCCAN_CC1$tide_vol_out + S9_CCCAN_CC2$tide_vol_out + S9_CCCAN_YC$tide_vol_out)
+
+# scenario 9 - CCCAS
+S9_CCCAS <- peaks_function(scen9_Snat)
+
+S9_CCCAS_all_in_per_tide <- S9_CCCAS$tide_vol_in
+S9_CCCAS_all_out_per_tide <- S9_CCCAS$tide_vol_out
+
+# scenario 9 - cccpn
+S9_CCCPN_1 <- peaks_function(scen9_cccpn_bl) # 21 tides calc
+S9_CCCPN_2 <- peaks_function(scen9_cccpn_east) # 75 tides calc
+S9_CCCPN_3 <- peaks_function(scen9_cccpn_tl) # 26 tides calc
+S9_CCCPN_4 <- peaks_function(scen9_cccpn_top) # 45 tides calc
+
+# number of tides is not properly calculated, however this doesn't matter, because we already standardised calculations of "in and out per tide" by dividing by 54, rather than the number of tides.
+S9_CCCPN_all_in_per_tide <- (S9_CCCPN_1$tide_vol_in + S9_CCCPN_2$tide_vol_in + S9_CCCPN_3$tide_vol_in + S9_CCCPN_4$tide_vol_in)
+S9_CCCPN_all_out_per_tide <- (S9_CCCPN_1$tide_vol_out + S9_CCCPN_2$tide_vol_out + S9_CCCPN_3$tide_vol_out + S9_CCCPN_4$tide_vol_out)
+
+# scenario 9 - cccps
+S9_CCCPS_1 <- peaks_function(scen9_cccps_bl) # 71 tides calc
+S9_CCCPS_2 <- peaks_function(scen9_cccps_tr) # 6 tides calc
+S9_CCCPS_3 <- peaks_function(scen9_cccps_tl) # 49 tides calc
+S9_CCCPS_4 <- peaks_function(scen9_cccps_bottom) # 49 tides calc
+
+# tides are not properly calculated, however this doesn't matter, because we already standardised calculations of "in and out per tide" by dividing by 54, rather than the number of tides.
+S9_CCCPS_all_in_per_tide <- (S9_CCCPS_1$tide_vol_in + S9_CCCPS_2$tide_vol_in + S9_CCCPS_3$tide_vol_in + S9_CCCPS_4$tide_vol_in)
+S9_CCCPS_all_out_per_tide <- (S9_CCCPS_1$tide_vol_out + S9_CCCPS_2$tide_vol_out + S9_CCCPS_3$tide_vol_out + S9_CCCPS_4$tide_vol_out)
+```
+
+Scenario 10.
+
+```{r InputOutput_volumes_scenario_10}
+# scenario 10 - 1a
+S10_1a_CC1 <- peaks_function(scen10_TL_cc)
+S10_1a_CC2 <- peaks_function(scen10_TR_cc)
+S10_1a_YC1 <- peaks_function(scen10_BL_yc)
+S10_1a_YC2 <- peaks_function(scen10_BR_yc)
+
+S10_1a_all_in_per_tide <- (S10_1a_CC1$tide_vol_in + S10_1a_CC2$tide_vol_in + S10_1a_YC1$tide_vol_in + S10_1a_YC2$tide_vol_in)
+S10_1a_all_out_per_tide <- (S10_1a_CC1$tide_vol_out + S10_1a_CC2$tide_vol_out + S10_1a_YC1$tide_vol_out + S10_1a_YC2$tide_vol_out)
+
+# scenario 10 - 1b
+S10_1b_YC1 <- peaks_function(scen10_1b_mid_yc)
+S10_1b_YC2 <- peaks_function(scen10_1b_top_yc) 
+
+S10_1b_YC_in_per_tide <- (S10_1b_YC1$tide_vol_in + S10_1b_YC2$tide_vol_in)
+S10_1b_YC_out_per_tide <- (S10_1b_YC1$tide_vol_out + S10_1b_YC2$tide_vol_out)
+
+# scenario 10- 1c 1b
+S10_1c_MR <- peaks_function(scen10_1c_MR)
+S10_1c1b_YC <- peaks_function(scen10_1c1b_YC)
+
+S10_1c_MR_in_per_tide <- S10_1c_MR$tide_vol_in # keep this separated because this is 1c on its own whereas the other is both.
+S10_1c1b_YC_in_per_tide <- S10_1c1b_YC$tide_vol_in
+S10_1c_MR_out_per_tide <- S10_1c_MR$tide_vol_out 
+S10_1c1b_YC_out_per_tide <- S10_1c1b_YC$tide_vol_out
+
+# scenario 10 - 1d
+S10_1d_YC <- peaks_function(scen10_1d_yc)
+
+S10_1d_YC_in_per_tide <- S10_1d_YC$tide_vol_in
+S10_1d_YC_out_per_tide <- S10_1d_YC$tide_vol_out 
+
+# scenario 10 - 3a
+S10_3a_YC1 <- peaks_function(scen10_3a_east_yc)
+S10_3a_YC2 <- peaks_function(scen10_3a_south_yc)
+S10_3a_YC3 <- peaks_function(scen10_3a_tl_yc)
+#S10_3a_YC4 <- peaks_function(scen10_3a_top_yc) # doesn't work - troubleshoot below
+
+#S10_3a_YC_in_per_tide <- (S10_3a_YC1$tide_vol_in + S10_3a_YC2$tide_vol_in + S10_3a_YC3$tide_vol_in + S10_3a_YC4$tide_vol_in)
+#S10_3a_YC_out_per_tide <- (S10_3a_YC1$tide_vol_out + S10_3a_YC2$tide_vol_out + S10_3a_YC3$tide_vol_out + S10_3a_YC4$tide_vol_out)
+
+# scenario 10 - CCCAN
+S10_CCCAN_CC1 <- peaks_function(scen10_Nnat_TM_cc)
+S10_CCCAN_CC2 <- peaks_function(scen10_Nnat_TR_cc)
+S10_CCCAN_YC <- peaks_function(scen10_Nnat_yc)
+
+S10_CCCAN_all_in_per_tide <- (S10_CCCAN_CC1$tide_vol_in + S10_CCCAN_CC2$tide_vol_in + S10_CCCAN_YC$tide_vol_in)
+S10_CCCAN_all_out_per_tide <- (S10_CCCAN_CC1$tide_vol_out + S10_CCCAN_CC2$tide_vol_out + S10_CCCAN_YC$tide_vol_out)
+
+# scenario 10 - CCCAS
+S10_CCCAS <- peaks_function(scen10_Snat)
+
+S10_CCCAS_all_in_per_tide <- S10_CCCAS$tide_vol_in
+S10_CCCAS_all_out_per_tide <- S10_CCCAS$tide_vol_out
+
+# scenario 10 - cccpn
+S10_CCCPN_1 <- peaks_function(scen10_cccpn_bl) # 28 tides calc
+S10_CCCPN_2 <- peaks_function(scen10_cccpn_east) # 46 tides calc
+S10_CCCPN_3 <- peaks_function(scen10_cccpn_tl) # 28 tides calc
+S10_CCCPN_4 <- peaks_function(scen10_cccpn_top) # 46 tides calc
+
+# tides are not properly calculated, however this doesn't matter, because we already standardised calculations of "in and out per tide" by dividing by 54, rather than the number of tides.
+S10_CCCPN_all_in_per_tide <- (S10_CCCPN_1$tide_vol_in + S10_CCCPN_2$tide_vol_in + S10_CCCPN_3$tide_vol_in + S10_CCCPN_4$tide_vol_in)
+S10_CCCPN_all_out_per_tide <- (S10_CCCPN_1$tide_vol_out + S10_CCCPN_2$tide_vol_out + S10_CCCPN_3$tide_vol_out + S10_CCCPN_4$tide_vol_out)
+
+# scenario 10 - cccps
+S10_CCCPS_1 <- peaks_function(scen10_cccps_bl) # 52 tides calc
+S10_CCCPS_2 <- peaks_function(scen10_cccps_tr) # 49 tides calc
+S10_CCCPS_3 <- peaks_function(scen10_cccps_tl) # 49 tides calc
+S10_CCCPS_4 <- peaks_function(scen10_cccps_bottom) # 52 tides calc
+
+S10_CCCPS_all_in_per_tide <- (S10_CCCPS_1$tide_vol_in + S10_CCCPS_2$tide_vol_in + S10_CCCPS_3$tide_vol_in + S10_CCCPS_4$tide_vol_in)
+S10_CCCPS_all_out_per_tide <- (S10_CCCPS_1$tide_vol_out + S10_CCCPS_2$tide_vol_out + S10_CCCPS_3$tide_vol_out + S10_CCCPS_4$tide_vol_out)
+
+# scenario 10 - 2a1
+S10_2A1 <- peaks_function(scen10_2a1) # 26 tides calc
+
+# number of tides not calc properly, however this doesn't matter, because we already standardised calculations of "in and out per tide" by dividing by 54, rather than the number of tides.
+S10_2A1_in_per_tide <- S10_2A1$tide_vol_in
+S10_2A1_out_per_tide <- S10_2A1$tide_vol_out
+```
+
+Scenario 11.
+
+```{r InputOutput_volumes_Scenario_11}
+# scenario 11 - 1a
+S11_1a_CC1 <- peaks_function(scen11_TL_cc)
+S11_1a_CC2 <- peaks_function(scen11_TR_cc)
+S11_1a_YC1 <- peaks_function(scen11_BL_yc)
+S11_1a_YC2 <- peaks_function(scen11_BR_yc)
+
+S11_1a_all_in_per_tide <- (S11_1a_CC1$tide_vol_in + S11_1a_CC2$tide_vol_in + S11_1a_YC1$tide_vol_in + S11_1a_YC2$tide_vol_in)
+S11_1a_all_out_per_tide <- (S11_1a_CC1$tide_vol_out + S11_1a_CC2$tide_vol_out + S11_1a_YC1$tide_vol_out + S11_1a_YC2$tide_vol_out)
+
+# scenario 11 - 1b
+S11_1b_YC1 <- peaks_function(scen11_1b_mid_yc)
+S11_1b_YC2 <- peaks_function(scen11_1b_top_yc) 
+
+S11_1b_YC_in_per_tide <- (S11_1b_YC1$tide_vol_in + S11_1b_YC2$tide_vol_in)
+S11_1b_YC_out_per_tide <- (S11_1b_YC1$tide_vol_out + S11_1b_YC2$tide_vol_out)
+
+# scenario 11- 1c 1b
+S11_1c_MR <- peaks_function(scen11_1c_MR)
+S11_1c1b_YC <- peaks_function(scen11_1c1b_YC)
+
+S11_1c_MR_in_per_tide <- S11_1c_MR$tide_vol_in # keep this separated because this is 1c on its own whereas the other is both.
+S11_1c1b_YC_in_per_tide <- S11_1c1b_YC$tide_vol_in
+S11_1c_MR_out_per_tide <- S11_1c_MR$tide_vol_out 
+S11_1c1b_YC_out_per_tide <- S11_1c1b_YC$tide_vol_out
+
+# scenario 11 - 1d
+S11_1d_YC <- peaks_function(scen11_1d_yc)
+
+S11_1d_YC_in_per_tide <- S11_1d_YC$tide_vol_in
+S11_1d_YC_out_per_tide <- S11_1d_YC$tide_vol_out 
+
+# scenario 11 - 3a
+S11_3a_YC1 <- peaks_function(scen11_3a_east_yc)
+S11_3a_YC2 <- peaks_function(scen11_3a_south_yc)
+S11_3a_YC3 <- peaks_function(scen11_3a_tl_yc)
+#S11_3a_YC4 <- peaks_function(scen11_3a_top_yc) # doesn't work - troubleshoot below
+
+#S11_3a_YC_in_per_tide <- (S11_3a_YC1$tide_vol_in + S11_3a_YC2$tide_vol_in + S11_3a_YC3$tide_vol_in + S11_3a_YC4$tide_vol_in)
+#S11_3a_YC_out_per_tide <- (S11_3a_YC1$tide_vol_out + S11_3a_YC2$tide_vol_out + S11_3a_YC3$tide_vol_out + S11_3a_YC4$tide_vol_out)
+
+# scenario 11 - CCCAN
+S11_CCCAN_CC1 <- peaks_function(scen11_Nnat_TM_cc)
+S11_CCCAN_CC2 <- peaks_function(scen11_Nnat_TR_cc)
+S11_CCCAN_YC <- peaks_function(scen11_Nnat_yc)
+
+S11_CCCAN_all_in_per_tide <- (S11_CCCAN_CC1$tide_vol_in + S11_CCCAN_CC2$tide_vol_in + S11_CCCAN_YC$tide_vol_in)
+S11_CCCAN_all_out_per_tide <- (S11_CCCAN_CC1$tide_vol_out + S11_CCCAN_CC2$tide_vol_out + S11_CCCAN_YC$tide_vol_out)
+
+# scenario 11 - CCCAS
+S11_CCCAS <- peaks_function(scen11_Snat)
+
+S11_CCCAS_all_in_per_tide <- S11_CCCAS$tide_vol_in
+S11_CCCAS_all_out_per_tide <- S11_CCCAS$tide_vol_out
+
+# scenario 11 - cccpn
+S11_CCCPN_1 <- peaks_function(scen11_cccpn_bl) # 28 tides calc
+S11_CCCPN_2 <- peaks_function(scen11_cccpn_east) # 73 tides calc
+S11_CCCPN_3 <- peaks_function(scen11_cccpn_tl) # 28 tides calc
+S11_CCCPN_4 <- peaks_function(scen11_cccpn_top) # 46 tides calc
+
+# tides are not properly calculated, however this doesn't matter, because we already standardised calculations of "in and out per tide" by dividing by 54, rather than the number of tides..
+S11_CCCPN_all_in_per_tide <- (S11_CCCPN_1$tide_vol_in + S11_CCCPN_2$tide_vol_in + S11_CCCPN_3$tide_vol_in + S11_CCCPN_4$tide_vol_in)
+S11_CCCPN_all_out_per_tide <- (S11_CCCPN_1$tide_vol_out + S11_CCCPN_2$tide_vol_out + S11_CCCPN_3$tide_vol_out + S11_CCCPN_4$tide_vol_out)
+
+# scenario 11 - cccps
+S11_CCCPS_1 <- peaks_function(scen11_cccps_bl) # 52 tides calc
+S11_CCCPS_2 <- peaks_function(scen11_cccps_tr) # 49 tides calc
+S11_CCCPS_3 <- peaks_function(scen11_cccps_tl) # 49 tides calc
+S11_CCCPS_4 <- peaks_function(scen11_cccps_bottom) # 53 tides calc
+
+S11_CCCPS_all_in_per_tide <- (S11_CCCPS_1$tide_vol_in + S11_CCCPS_2$tide_vol_in + S11_CCCPS_3$tide_vol_in + S11_CCCPS_4$tide_vol_in)
+S11_CCCPS_all_out_per_tide <- (S11_CCCPS_1$tide_vol_out + S11_CCCPS_2$tide_vol_out + S11_CCCPS_3$tide_vol_out + S11_CCCPS_4$tide_vol_out)
+
+# scenario 11 - 2a1
+S11_2A1 <- peaks_function(scen11_2a1) # 26 tides calc
+
+# number of tides not calc properly, however this doesn't matter, because we already standardised calculations of "in and out per tide" by dividing by 54, rather than the number of tides.
+S11_2A1_in_per_tide <- S11_2A1$tide_vol_in
+S11_2A1_out_per_tide <- S11_2A1$tide_vol_out
+
+# scenario 11 - ccw
+S11_CCW <- peaks_function(scen11_3b) # 50 tides
+
+S11_CCW_in_per_tide <- S11_CCW$tide_vol_in
+S11_CCW_out_per_tide <- S11_CCW$tide_vol_out
+```
+
+CCCAS for the other scenarios that we didn't compute it for yet (5-8)
+
+```{r InputOutput_volumes_CCCAS}
+# scenario 5 - CCCAS
+S5_CCCAS <- peaks_function(scen5_Snat)
+
+S5_CCCAS_all_in_per_tide <- S5_CCCAS$tide_vol_in
+S5_CCCAS_all_out_per_tide <- S5_CCCAS$tide_vol_out
+
+# scenario 6 - CCCAS
+S6_CCCAS <- peaks_function(scen6_Snat)
+
+S6_CCCAS_all_in_per_tide <- S6_CCCAS$tide_vol_in
+S6_CCCAS_all_out_per_tide <- S6_CCCAS$tide_vol_out
+
+# scenario 7 - CCCAS
+S7_CCCAS <- peaks_function(scen7_Snat)
+
+S7_CCCAS_all_in_per_tide <- S7_CCCAS$tide_vol_in
+S7_CCCAS_all_out_per_tide <- S7_CCCAS$tide_vol_out
+
+# scenario 8 - CCCAS
+S8_CCCAS <- peaks_function(scen8_Snat)
+
+S8_CCCAS_all_in_per_tide <- S8_CCCAS$tide_vol_in
+S8_CCCAS_all_out_per_tide <- S8_CCCAS$tide_vol_out
+```
+
+Troubleshooting for newly added volumes. Just 3a YC4 for each of scenario 9, 10 and 11.
+
+```{r troubleshoot_new_volumes}
+# scenario 9 - 3a top yc
+
+# visualise what a dataset looks like - small flows
+ggplot(scen9_3a_top_yc, aes(x = Time, y = Flow_m3_15min)) +
+  geom_line()
+# closer inspection of first 200 points
+ggplot(scen9_3a_top_yc[1:200,], aes(x = Time, y = Flow_m3_15min)) +
+  geom_line() 
+
+# identify peaks and troughs. small flows. try setting min peak height at 1.
+peaks <- findpeaks(scen9_3a_top_yc$Flow_m3_15min, minpeakheight = 0.1, minpeakdistance = 20)
+troughs <- -findpeaks(-scen9_3a_top_yc$Flow_m3_15min, minpeakheight = 0.1, minpeakdistance = 20) # feed in negative data to find troughs. making them negative again with the negative in front of the function
+
+positives <- scen9_3a_top_yc %>% dplyr::filter(Flow_m3_15min>0)
+negatives <- scen9_3a_top_yc %>% dplyr::filter(Flow_m3_15min<0)
+
+S9_3a_YC4 <- tibble(ntides = nrow(peaks),
+                 tide_vol_in = sum(positives$Flow_m3_15min) / 54,
+                 tide_vol_out = sum(negatives$Flow_m3_15min) / 54,
+                 tide_net_exchange = tide_vol_in + tide_vol_out)
+
+# 3a calculations
+S9_3a_YC_in_per_tide <- (S9_3a_YC1$tide_vol_in + S9_3a_YC2$tide_vol_in + S9_3a_YC3$tide_vol_in + S9_3a_YC4$tide_vol_in)
+S9_3a_YC_out_per_tide <- (S9_3a_YC1$tide_vol_out + S9_3a_YC2$tide_vol_out + S9_3a_YC3$tide_vol_out + S9_3a_YC4$tide_vol_out)
+
+
+# scenario 10
+ggplot(scen10_3a_top_yc, aes(x = Time, y = Flow_m3_15min)) +
+  geom_line()
+# closer inspection of first 200 points
+ggplot(scen10_3a_top_yc[1:200,], aes(x = Time, y = Flow_m3_15min)) +
+  geom_line() 
+
+# identify peaks and troughs. small flows. try setting min peak height at 1.
+peaks <- findpeaks(scen10_3a_top_yc$Flow_m3_15min, minpeakheight = 0.01, minpeakdistance = 30)
+troughs <- -findpeaks(-scen10_3a_top_yc$Flow_m3_15min, minpeakheight = 0.01, minpeakdistance = 30) # feed in negative data to find troughs. making them negative again with the negative in front of the function
+
+positives <- scen10_3a_top_yc %>% dplyr::filter(Flow_m3_15min>0)
+negatives <- scen10_3a_top_yc %>% dplyr::filter(Flow_m3_15min<0)
+
+S10_3a_YC4 <- tibble(ntides = nrow(peaks),
+                 tide_vol_in = sum(positives$Flow_m3_15min) / 54,
+                 tide_vol_out = sum(negatives$Flow_m3_15min) / 54,
+                 tide_net_exchange = tide_vol_in + tide_vol_out)
+
+# 3a calculations
+S10_3a_YC_in_per_tide <- (S10_3a_YC1$tide_vol_in + S10_3a_YC2$tide_vol_in + S10_3a_YC3$tide_vol_in + S10_3a_YC4$tide_vol_in)
+S10_3a_YC_out_per_tide <- (S10_3a_YC1$tide_vol_out + S10_3a_YC2$tide_vol_out + S10_3a_YC3$tide_vol_out + S10_3a_YC4$tide_vol_out)
+
+
+# scenario 11
+ggplot(scen11_3a_top_yc, aes(x = Time, y = Flow_m3_15min)) +
+  geom_line()
+# closer inspection of first 200 points
+ggplot(scen11_3a_top_yc[1:200,], aes(x = Time, y = Flow_m3_15min)) +
+  geom_line() 
+
+# identify peaks and troughs. small flows. try setting min peak height at 1.
+peaks <- findpeaks(scen11_3a_top_yc$Flow_m3_15min, minpeakheight = 0.01, minpeakdistance = 30)
+troughs <- -findpeaks(-scen11_3a_top_yc$Flow_m3_15min, minpeakheight = 0.01, minpeakdistance = 30) # feed in negative data to find troughs. making them negative again with the negative in front of the function
+
+positives <- scen11_3a_top_yc %>% dplyr::filter(Flow_m3_15min>0)
+negatives <- scen11_3a_top_yc %>% dplyr::filter(Flow_m3_15min<0)
+
+S11_3a_YC4 <- tibble(ntides = nrow(peaks),
+                 tide_vol_in = sum(positives$Flow_m3_15min) / 54,
+                 tide_vol_out = sum(negatives$Flow_m3_15min) / 54,
+                 tide_net_exchange = tide_vol_in + tide_vol_out)
+
+# 3a calculations
+S11_3a_YC_in_per_tide <- (S11_3a_YC1$tide_vol_in + S11_3a_YC2$tide_vol_in + S11_3a_YC3$tide_vol_in + S11_3a_YC4$tide_vol_in)
+S11_3a_YC_out_per_tide <- (S11_3a_YC1$tide_vol_out + S11_3a_YC2$tide_vol_out + S11_3a_YC3$tide_vol_out + S11_3a_YC4$tide_vol_out)
+
+```
+
+#### 2.5.2 Perform calculations
+
+The equation for Dw + Dn in the Blue Heart is:
+
+*Log10 (denitrification, mg/m2/h) = 0.7667 (log10 (NO3 (mg/L)) + 1.4374 + (0.0124\*Soil OC%))*
+
+This can be rearranged as:
+
+*denitrification, mg/m2/h = 10\^(0.7667 (log10 (NO3 (mg/L))) + 1.4374 + (0.0124\*Soil OC%))*
+
+Given we are taking the input nitrate value as a constant of **0.0535**, this then becomes:
+
+*denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.05305)) + 1.4374+ (0.0124\*Soil OC%))*
+
+By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+High elevation: *denitrification, mg/m2/h = 3.239*
+
+Medium elevation: *denitrification, mg/m2/h = 4.001*
+
+Low elevation: *denitrification, mg/m2/h = 3.726*
+
+We are just doing denitrification here, so don't need any rows related to water quality calculations.
+
+```{r table_mutation_dw_dn}
+# create table for dw + dn with 0.05305 input
+dwdn <- data.frame(Scenario = character(), # 1
+                 Floodplain = character(),  # 2
+                 Input_vol_YC_m3 = double(), # 3
+                 Input_vol_other_m3 = double(), # 4
+                 #Input_vol_total_m3 = double(), # 5
+                 #Input_conc_NOx_mgL = double(),# 6
+                 #Total_input_NOx_kg = double(), # 7
+                 Inun_area_m2 = double(), # 8
+                 Inun_area_low_m2 = double(), # 9
+                 Inun_area_med_m2 = double(), # 10
+                 Inun_area_high_m2 = double() #, # 11
+                 #Denit_potential_kg_12hr = double(), # 12
+                 #Final_wetland_NOx_kg = double(), # 13
+                 ) 
+
+# fill with values specific to scenario 1
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 1", # 1
+  Floodplain = "5c",  # 2
+  Input_vol_YC_m3 = S1_5C_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S1$`5C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S1$`5C_area_m2`) * 0.081, # 9
+  Inun_area_med_m2 = mean(Inun_S1$`5C_area_m2`) * 0.265, # 10
+  Inun_area_high_m2 = mean(Inun_S1$`5C_area_m2`) * 0.654 # 11
+)  
+
+# fill with values specific to scenario 2
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 2", # 1
+  Floodplain = "1c",  # 2
+  Input_vol_YC_m3 = S2_1c_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S2_1c_MR_in_per_tide,  # 4 
+  Inun_area_m2 = mean(Inun_S2$`1C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S2$`1C_area_m2`) * 0.859, # 9
+  Inun_area_med_m2 = mean(Inun_S2$`1C_area_m2`) * 0.089, # 10
+  Inun_area_high_m2 = mean(Inun_S2$`1C_area_m2`) * 0.052 # 11
+) 
+
+# fill with values specific to scenario 3
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 3", # 1
+  Floodplain = "1a",  # 2
+  Input_vol_YC_m3 = S3_1a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S3_1a_CC_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S3$`1A_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S3$`1A_area_m2`) * 0.763, # 9
+  Inun_area_med_m2 = mean(Inun_S3$`1A_area_m2`) * 0.177, # 10
+  Inun_area_high_m2 = mean(Inun_S3$`1A_area_m2`) * 0.06 # 11
+)  
+
+# fill with values specific to scenario 4
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 4", # 1
+  Floodplain = "1d",  # 2
+  Input_vol_YC_m3 = S4_1D_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S4$`1D_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S4$`1D_area_m2`) * 0.845, # 9
+  Inun_area_med_m2 = mean(Inun_S4$`1D_area_m2`) * 0.122, # 10
+  Inun_area_high_m2 = mean(Inun_S4$`1D_area_m2`) * 0.032 # 11
+) 
+
+# fill with values specific to scenario 5
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 5", # 1
+  Floodplain = "CCCAN and CCCAS",  # 2
+  Input_vol_YC_m3 = S5_CCCAN_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S5_CCCAN_CC_in_per_tide + S5_CCCAS_all_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S5$NaturalNorth_area_m2 + Inun_S5$NaturalSouth_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.103 + mean(Inun_S5$NaturalSouth_area_m2) * 0.118, # 9
+  Inun_area_med_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.54 + mean(Inun_S5$NaturalSouth_area_m2) * 0.163, # 10
+  Inun_area_high_m2 = mean(Inun_S5$NaturalNorth_area_m2) * 0.357 + mean(Inun_S5$NaturalSouth_area_m2) * 0.719 # 11
+)  
+
+
+# fill with values specific to scenario 6
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 6", # 1
+  Floodplain = "CCCAN and CCCAS",  # 2
+  Input_vol_YC_m3 = S6_CCCAN_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S6_CCCAN_CC_in_per_tide + S6_CCCAS_all_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S6$NaturalNorth_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.101 + mean(Inun_S6$NaturalSouth_area_m2) * 0.117, # 9
+  Inun_area_med_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.539 + mean(Inun_S6$NaturalSouth_area_m2) * 0.166, # 10
+  Inun_area_high_m2 = mean(Inun_S6$NaturalNorth_area_m2) * 0.361 + mean(Inun_S6$NaturalSouth_area_m2) * 0.717 # 11
+) 
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 6", # 1
+  Floodplain = "3a",  # 2
+  Input_vol_YC_m3 = S6_3A_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S6$YCW_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S6$YCW_area_m2) * 0.912, # 9
+  Inun_area_med_m2 = mean(Inun_S6$YCW_area_m2) * 0.077, # 10
+  Inun_area_high_m2 = mean(Inun_S6$YCW_area_m2) * 0.012 # 11
+)  
+
+# fill with values specific to scenario 7
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 7", # 1
+  Floodplain = "1a",  # 2
+  Input_vol_YC_m3 = S7_1a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S7_1a_CC_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S7$`1A_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S7$`1A_area_m2`) * 0.777, # 9
+  Inun_area_med_m2 = mean(Inun_S7$`1A_area_m2`) * 0.163, # 10
+  Inun_area_high_m2 = mean(Inun_S7$`1A_area_m2`) * 0.06 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 7", # 1
+  Floodplain = "CCCAN and CCCAS",  # 2
+  Input_vol_YC_m3 = S7_CCCAN_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S7_CCCAN_CC_in_per_tide + S7_CCCAS_all_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S7$NaturalNorth_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.105 + mean(Inun_S7$NaturalSouth_area_m2) * 0.121, # 9
+  Inun_area_med_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.527 + mean(Inun_S7$NaturalSouth_area_m2) * 0.168, # 10
+  Inun_area_high_m2 = mean(Inun_S7$NaturalNorth_area_m2) * 0.368 + mean(Inun_S7$NaturalSouth_area_m2) * 0.717 # 11
+) 
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 7", # 1
+  Floodplain = "1b and 1c",  # 2
+  Input_vol_YC_m3 = S7_1c_YC_in_per_tide + S7_1b_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S7_1c_MR_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S7$`1C_area_m2`) + mean(Inun_S7$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S7$`1C_area_m2`) * 0.887 + mean(Inun_S7$`1B_area_m2`) * 0.901, # 9
+  Inun_area_med_m2 = mean(Inun_S7$`1C_area_m2`) * 0.071 + mean(Inun_S7$`1B_area_m2`) * 0.049, # 10
+  Inun_area_high_m2 = mean(Inun_S7$`1C_area_m2`) * 0.042 + mean(Inun_S7$`1B_area_m2`) * 0.050 # 11
+) 
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 7", # 1
+  Floodplain = "3a",  # 2
+  Input_vol_YC_m3 = S7_3a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S7$`YCW_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S7$`YCW_area_m2`) * 0.914, # 9
+  Inun_area_med_m2 = mean(Inun_S7$`YCW_area_m2`) * 0.076, # 10
+  Inun_area_high_m2 = mean(Inun_S7$`YCW_area_m2`) * 0.011 # 11
+) 
+
+# fill with values specific to scenario 8
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 8", # 1
+  Floodplain = "1a",  # 2
+  Input_vol_YC_m3 = S8_1a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S8_1a_CC_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S8$`1A_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`1A_area_m2`) * 0.782, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`1A_area_m2`) * 0.158, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`1A_area_m2`) * 0.06 # 11
+) 
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 8", # 1
+  Floodplain = "CCCAN and CCCAS",  # 2
+  Input_vol_YC_m3 = S8_CCCAN_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S8_CCCAN_CC_in_per_tide + S8_CCCAS_all_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S8$NaturalNorth_area_m2) + mean(Inun_S8$NaturalSouth_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.105 + mean(Inun_S8$NaturalSouth_area_m2) * 0.12, # 9
+  Inun_area_med_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.525 + mean(Inun_S8$NaturalSouth_area_m2) * 0.161, # 10
+  Inun_area_high_m2 = mean(Inun_S8$NaturalNorth_area_m2) * 0.37 + mean(Inun_S8$NaturalSouth_area_m2) * 0.72 # 11
+)
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 8", # 1
+  Floodplain = "1b and 1c",  # 2
+  Input_vol_YC_m3 = S8_1c1b_YC_in_per_tide + S8_1b_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S8_1c_MR_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S8$`1C_area_m2`) + mean(Inun_S8$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`1C_area_m2`) * 0.884 + mean(Inun_S8$`1B_area_m2`) * 0.895, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`1C_area_m2`) * 0.073 + mean(Inun_S8$`1B_area_m2`) * 0.052, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`1C_area_m2`) * 0.043 + mean(Inun_S8$`1B_area_m2`) * 0.053 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 8", # 1
+  Floodplain = "1d and 5a and 5c",  # 2
+  Input_vol_YC_m3 = S8_1d_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S8$`1D_area_m2`) + mean(Inun_S8$`5A_area_m2`) + mean(Inun_S8$`5C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`1D_area_m2`) * 0.853 + mean(Inun_S8$`5A_area_m2`) * 0.951 + mean(Inun_S8$`5C_area_m2`) * 0.102, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`1D_area_m2`) * 0.114 + mean(Inun_S8$`5A_area_m2`) * 0.022 + mean(Inun_S8$`5C_area_m2`) * 0.295, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`1D_area_m2`) * 0.033 + mean(Inun_S8$`5A_area_m2`) * 0.027 + mean(Inun_S8$`5C_area_m2`) * 0.604 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 8", # 1
+  Floodplain = "3a and 5b",  # 2
+  Input_vol_YC_m3 = S8_3a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S8$`YCW_area_m2`) + mean(Inun_S8$`5B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.911  + mean(Inun_S8$`5B_area_m2`) * 0.898, # 9
+  Inun_area_med_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.078  + mean(Inun_S8$`5B_area_m2`) * 0.056, # 10
+  Inun_area_high_m2 = mean(Inun_S8$`YCW_area_m2`) * 0.011 +  + mean(Inun_S8$`5B_area_m2`) * 0.046 # 11
+)  
+
+# fill with values specific to scenario 9
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 9", # 1
+  Floodplain = "1a",  # 2
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S9_1a_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S9$`1A_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S9$`1A_area_m2`) * 0.78, # 9
+  Inun_area_med_m2 = mean(Inun_S9$`1A_area_m2`) * 0.16, # 10
+  Inun_area_high_m2 = mean(Inun_S9$`1A_area_m2`) * 0.06 # 11
+) 
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 9", # 1
+  Floodplain = "CCCAN and CCCAS",  # 2
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S9_CCCAN_all_in_per_tide + S9_CCCAS_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S9$Natural_north_area_m2) + mean(Inun_S9$Natural_south_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S9$Natural_north_area_m2) * 0.105 + mean(Inun_S9$Natural_south_area_m2) * 0.12, # 9
+  Inun_area_med_m2 = mean(Inun_S9$Natural_north_area_m2) * 0.529 + mean(Inun_S9$Natural_south_area_m2) * 0.16, # 10
+  Inun_area_high_m2 = mean(Inun_S9$Natural_north_area_m2) * 0.366 + mean(Inun_S9$Natural_south_area_m2) * 0.72 # 11
+)
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 9", # 1
+  Floodplain = "1b and 1c",  # 2
+  Input_vol_YC_m3 = S9_1c1b_YC_in_per_tide + S9_1b_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S9_1c_MR_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S9$`1C_area_m2`) + mean(Inun_S9$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S9$`1C_area_m2`) * 0.883 + mean(Inun_S9$`1B_area_m2`) * 0.895, # 9
+  Inun_area_med_m2 = mean(Inun_S9$`1C_area_m2`) * 0.074 + mean(Inun_S9$`1B_area_m2`) * 0.052, # 10
+  Inun_area_high_m2 = mean(Inun_S9$`1C_area_m2`) * 0.043 + mean(Inun_S9$`1B_area_m2`) * 0.053 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 9", # 1
+  Floodplain = "1d and 5a and 5c",  # 2
+  Input_vol_YC_m3 = S9_1d_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S9$`1D_area_m2`) + mean(Inun_S9$`5A_area_m2`) + mean(Inun_S9$`5C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S9$`1D_area_m2`) * 0.856 + mean(Inun_S9$`5A_area_m2`) * 0.946 + mean(Inun_S9$`5C_area_m2`) * 0.098, # 9
+  Inun_area_med_m2 = mean(Inun_S9$`1D_area_m2`) * 0.111 + mean(Inun_S9$`5A_area_m2`) * 0.029 + mean(Inun_S9$`5C_area_m2`) * 0.3, # 10
+  Inun_area_high_m2 = mean(Inun_S9$`1D_area_m2`) * 0.033 + mean(Inun_S9$`5A_area_m2`) * 0.026 + mean(Inun_S9$`5C_area_m2`) * 0.601 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 9", # 1
+  Floodplain = "3a and 5b",  # 2
+  Input_vol_YC_m3 = S9_3a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S9$`3A_area_m2`) + mean(Inun_S9$`5B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S9$`3A_area_m2`) * 0.91 + mean(Inun_S9$`5B_area_m2`) * 0.896, # 9
+  Inun_area_med_m2 = mean(Inun_S9$`3A_area_m2`) * 0.078 + mean(Inun_S9$`5B_area_m2`) * 0.058, # 10
+  Inun_area_high_m2 = mean(Inun_S9$`3A_area_m2`) * 0.011 + mean(Inun_S9$`5B_area_m2`) * 0.046 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 9", # 1
+  Floodplain = "CCCPN",  # 2 
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S9_CCCPN_all_in_per_tide,  # 4 - all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S9$Nat_2aN_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S9$Nat_2aN_area_m2) * 0.026, # 9
+  Inun_area_med_m2 = mean(Inun_S9$Nat_2aN_area_m2) * 0.711, # 10
+  Inun_area_high_m2 = mean(Inun_S9$Nat_2aN_area_m2) * 0.263 # 11
+)
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 9", # 1
+  Floodplain = "CCCPS",  # 2 
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S9_CCCPS_all_in_per_tide,  # 4 - all inputs regardless of channel
+  Inun_area_m2 = mean(Inun_S9$Nat_2aS_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S9$Nat_2aS_area_m2) * 0.135, # 9
+  Inun_area_med_m2 = mean(Inun_S9$Nat_2aS_area_m2) * 0.56, # 10
+  Inun_area_high_m2 = mean(Inun_S9$Nat_2aS_area_m2) * 0.306 # 11
+)
+
+# fill with values specific to scenario 10
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 10", # 1
+  Floodplain = "1a",  # 2
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S10_1a_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S10$`1A_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$`1A_area_m2`) * 0.78, # 9
+  Inun_area_med_m2 = mean(Inun_S10$`1A_area_m2`) * 0.16, # 10
+  Inun_area_high_m2 = mean(Inun_S10$`1A_area_m2`) * 0.06 # 11
+) 
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 10", # 1
+  Floodplain = "CCCAN and CCCAS",  # 2
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S10_CCCAN_all_in_per_tide + S10_CCCAS_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S10$Natural_north_area_m2) + mean(Inun_S10$Natural_south_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S10$Natural_north_area_m2) * 0.105 + mean(Inun_S10$Natural_south_area_m2) * 0.121, # 9
+  Inun_area_med_m2 = mean(Inun_S10$Natural_north_area_m2) * 0.528 + mean(Inun_S10$Natural_south_area_m2) * 0.16, # 10
+  Inun_area_high_m2 = mean(Inun_S10$Natural_north_area_m2) * 0.367 + mean(Inun_S10$Natural_south_area_m2) * 0.719 # 11
+)
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 10", # 1
+  Floodplain = "1b and 1c",  # 2
+  Input_vol_YC_m3 = S10_1c1b_YC_in_per_tide + S10_1b_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S10_1c_MR_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S10$`1C_area_m2`) + mean(Inun_S10$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$`1C_area_m2`) * 0.883 + mean(Inun_S10$`1B_area_m2`) * 0.895, # 9
+  Inun_area_med_m2 = mean(Inun_S10$`1C_area_m2`) * 0.074 + mean(Inun_S10$`1B_area_m2`) * 0.052, # 10
+  Inun_area_high_m2 = mean(Inun_S10$`1C_area_m2`) * 0.043 + mean(Inun_S10$`1B_area_m2`) * 0.053 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 10", # 1
+  Floodplain = "1d and 5a and 5c",  # 2
+  Input_vol_YC_m3 = S10_1d_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S10$`1D_area_m2`) + mean(Inun_S10$`5A_area_m2`) + mean(Inun_S10$`5C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$`1D_area_m2`) * 0.856 + mean(Inun_S10$`5A_area_m2`) * 0.945  + mean(Inun_S10$`5C_area_m2`) * 0.098, # 9
+  Inun_area_med_m2 = mean(Inun_S10$`1D_area_m2`) * 0.111 + mean(Inun_S10$`5A_area_m2`) * 0.029 + mean(Inun_S10$`5C_area_m2`) * 0.30, # 10
+  Inun_area_high_m2 = mean(Inun_S10$`1D_area_m2`) * 0.033 + mean(Inun_S10$`5A_area_m2`) * 0.026 + mean(Inun_S10$`5C_area_m2`) * 0.601 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 10", # 1
+  Floodplain = "3a and 5b",  # 2
+  Input_vol_YC_m3 = S10_3a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S10$`3A_area_m2`) + mean(Inun_S10$`5B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$`3A_area_m2`) * 0.911 + mean(Inun_S10$`5B_area_m2`) * 0.897, # 9
+  Inun_area_med_m2 = mean(Inun_S10$`3A_area_m2`) * 0.078 + mean(Inun_S10$`5B_area_m2`) * 0.057, # 10
+  Inun_area_high_m2 = mean(Inun_S10$`3A_area_m2`) * 0.011 + mean(Inun_S10$`5B_area_m2`) * 0.046 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 10", # 1
+  Floodplain = "CCCPN and 2a2",  # 2 
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S10_CCCPN_all_in_per_tide,  # 4 - all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S10$Nat_2aN_area_m2) + mean(Inun_S10$`2A2_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$Nat_2aN_area_m2) * 0.028 + mean(Inun_S10$`2A2_area_m2`) * 0.147, # 9
+  Inun_area_med_m2 = mean(Inun_S10$Nat_2aN_area_m2) * 0.705 + mean(Inun_S10$`2A2_area_m2`) * 0.698, # 10
+  Inun_area_high_m2 = mean(Inun_S10$Nat_2aN_area_m2) * 0.266 + mean(Inun_S10$`2A2_area_m2`) * 0.155 # 11
+)
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 10", # 1
+  Floodplain = "CCCPS and 2a3",  # 2 
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S10_CCCPS_all_in_per_tide,  # 4 - all inputs regardless of channel
+  Inun_area_m2 = mean(Inun_S10$Nat_2aS_area_m2) + mean(Inun_S10$`2A3_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$Nat_2aS_area_m2) * 0.127  + mean(Inun_S10$`2A3_area_m2`) * 0.421, # 9
+  Inun_area_med_m2 = mean(Inun_S10$Nat_2aS_area_m2) * 0.563  + mean(Inun_S10$`2A3_area_m2`) * 0.453, # 10
+  Inun_area_high_m2 = mean(Inun_S10$Nat_2aS_area_m2) * 0.31   + mean(Inun_S10$`2A3_area_m2`) * 0.126 # 11
+)
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 10", # 1
+  Floodplain = "2A1",  # 2 
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S10_2A1_in_per_tide,  # 4 - all inputs regardless of channel
+  Inun_area_m2 = mean(Inun_S10$`2A1_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S10$`2A1_area_m2`) * 0.132, # 9
+  Inun_area_med_m2 = mean(Inun_S10$`2A1_area_m2`) * 0.746, # 10
+  Inun_area_high_m2 = mean(Inun_S10$`2A1_area_m2`) * 0.121 # 11
+)
+
+# fill with values specific to scenario 11
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 11", # 1
+  Floodplain = "1a",  # 2
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S11_1a_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S11$`1A_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$`1A_area_m2`) * 0.78, # 9
+  Inun_area_med_m2 = mean(Inun_S11$`1A_area_m2`) * 0.16, # 10
+  Inun_area_high_m2 = mean(Inun_S11$`1A_area_m2`) * 0.06 # 11
+) 
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 11", # 1
+  Floodplain = "CCCAN and CCCAS",  # 2
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S11_CCCAN_all_in_per_tide + S11_CCCAS_all_in_per_tide,  # 4 - putting all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S11$Natural_north_area_m2) + mean(Inun_S11$Natural_south_area_m2), # 8
+  Inun_area_low_m2 = mean(Inun_S11$Natural_north_area_m2) * 0.105 + mean(Inun_S11$Natural_south_area_m2) * 0.121, # 9
+  Inun_area_med_m2 = mean(Inun_S11$Natural_north_area_m2) * 0.528 + mean(Inun_S11$Natural_south_area_m2) * 0.159, # 10
+  Inun_area_high_m2 = mean(Inun_S11$Natural_north_area_m2) * 0.367 + mean(Inun_S11$Natural_south_area_m2) * 0.72 # 11
+)
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 11", # 1
+  Floodplain = "1b and 1c",  # 2
+  Input_vol_YC_m3 = S11_1c1b_YC_in_per_tide + S11_1b_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = S11_1c_MR_in_per_tide,  # 4
+  Inun_area_m2 = mean(Inun_S11$`1C_area_m2`) + mean(Inun_S11$`1B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$`1C_area_m2`) * 0.883 + mean(Inun_S11$`1B_area_m2`) * 0.895, # 9
+  Inun_area_med_m2 = mean(Inun_S11$`1C_area_m2`) * 0.073 + mean(Inun_S11$`1B_area_m2`) * 0.052, # 10
+  Inun_area_high_m2 = mean(Inun_S11$`1C_area_m2`) * 0.043 + mean(Inun_S11$`1B_area_m2`) * 0.053 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 11", # 1
+  Floodplain = "1d and 5a and 5c",  # 2
+  Input_vol_YC_m3 = S11_1d_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S11$`1D_area_m2`) + mean(Inun_S11$`5A_area_m2`) + mean(Inun_S11$`5C_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$`1D_area_m2`) * 0.856 + mean(Inun_S11$`5A_area_m2`) * 0.946 + mean(Inun_S11$`5C_area_m2`) * 0.098, # 9
+  Inun_area_med_m2 = mean(Inun_S11$`1D_area_m2`) * 0.111 + mean(Inun_S11$`5A_area_m2`) * 0.028 + mean(Inun_S11$`5C_area_m2`) * 0.3, # 10
+  Inun_area_high_m2 = mean(Inun_S11$`1D_area_m2`) * 0.033 + mean(Inun_S11$`5A_area_m2`) * 0.026 + mean(Inun_S11$`5C_area_m2`) * 0.601 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 11", # 1
+  Floodplain = "3a and 5b",  # 2
+  Input_vol_YC_m3 = S11_3a_YC_in_per_tide, # 3 
+  Input_vol_other_m3 = 0,  # 4 - no other inputs
+  Inun_area_m2 = mean(Inun_S11$`3A_area_m2`) + mean(Inun_S11$`5B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$`3A_area_m2`) * 0.911  + mean(Inun_S11$`5B_area_m2`) * 0.897, # 9
+  Inun_area_med_m2 = mean(Inun_S11$`3A_area_m2`) * 0.078  + mean(Inun_S11$`5B_area_m2`) * 0.057, # 10
+  Inun_area_high_m2 = mean(Inun_S11$`3A_area_m2`) * 0.011  + mean(Inun_S11$`5B_area_m2`) * 0.046 # 11
+)  
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 11", # 1
+  Floodplain = "CCCPN and 2a2",  # 2 
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S11_CCCPN_all_in_per_tide,  # 4 - all inflows here regardless of input channel
+  Inun_area_m2 = mean(Inun_S11$Nat_2aN_area_m2) + mean(Inun_S11$`2A2_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$Nat_2aN_area_m2) * 0.029 + mean(Inun_S11$`2A2_area_m2`) * 0.148, # 9
+  Inun_area_med_m2 = mean(Inun_S11$Nat_2aN_area_m2) * 0.703 + mean(Inun_S11$`2A2_area_m2`) * 0.694, # 10
+  Inun_area_high_m2 = mean(Inun_S11$Nat_2aN_area_m2) * 0.267 + mean(Inun_S11$`2A2_area_m2`) * 0.157 # 11
+)
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 11", # 1
+  Floodplain = "CCCPS and 2a3",  # 2 
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S11_CCCPS_all_in_per_tide,  # 4 - all inputs regardless of channel
+  Inun_area_m2 = mean(Inun_S11$Nat_2aS_area_m2) + mean(Inun_S11$`2A3_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$Nat_2aS_area_m2) * 0.126 + mean(Inun_S11$`2A3_area_m2`) * 0.422, # 9
+  Inun_area_med_m2 = mean(Inun_S11$Nat_2aS_area_m2) * 0.564 + mean(Inun_S11$`2A3_area_m2`) * 0.451, # 10
+  Inun_area_high_m2 = mean(Inun_S11$Nat_2aS_area_m2) * 0.311 + mean(Inun_S11$`2A3_area_m2`) * 0.127 # 11
+)
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 11", # 1
+  Floodplain = "2A1",  # 2 
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S11_2A1_in_per_tide,  # 4 - all inputs regardless of channel
+  Inun_area_m2 = mean(Inun_S11$`2A1_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$`2A1_area_m2`) * 0.138, # 9
+  Inun_area_med_m2 = mean(Inun_S11$`2A1_area_m2`) * 0.743, # 10
+  Inun_area_high_m2 = mean(Inun_S11$`2A1_area_m2`) * 0.119 # 11
+)
+
+dwdn <- dwdn %>% add_row(
+  Scenario = "Scenario 11", # 1
+  Floodplain = "3B",  # 2 
+  Input_vol_YC_m3 = 0, # 3 
+  Input_vol_other_m3 = S11_CCW_in_per_tide,  # 4 - all inputs regardless of channel
+  Inun_area_m2 = mean(Inun_S11$`3B_area_m2`), # 8
+  Inun_area_low_m2 = mean(Inun_S11$`3B_area_m2`) * 0.599, # 9
+  Inun_area_med_m2 = mean(Inun_S11$`3B_area_m2`) * 0.36, # 10
+  Inun_area_high_m2 = mean(Inun_S11$`3B_area_m2`) * 0.041 # 11
+)
+```
+
+Overall table calculations.
+
+```{r summary_calcs_dw_dn}
+# mutate columns based on other column values and some generic values for high/med/low denitrification rates
+dwdn053 <- dwdn %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.05305, # 6
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 3.726 + 
+              Inun_area_med_m2 * 4.001 +
+              Inun_area_high_m2 * 3.239)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
+                Dw_Dn_denitrification = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
+                         .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+             )
+```
+
+#### 2.5.3 Calculate denitrification (Dw + Dn) over the 28 day model period
+
+-   To convert calculations above from tides to days, divide by 12.4167 and multiply by 24. Then multiply by 28 days to get totals for the 28 day model period. Sum this by floodplain each scenario and calculate totals across all floodplains.
+
+```{r model_period_denit_calcs}
+
+dwdn053totals <- dwdn053 %>% 
+  select(Scenario, Floodplain, Dw_Dn_denitrification) %>% 
+  mutate(Denit_28day = round(Dw_Dn_denitrification / 12.4167 * 24 * 28),0) %>% 
+  select(Scenario, Floodplain, Denit_28day) %>% 
+  mutate(Floodplain = case_when(Floodplain == "5c" ~ "Site 4, 8 & 10",
+                                Floodplain == "1c" ~ "Site 2 & 3",
+                                Floodplain == "1d" ~ "Site 4, 8 & 10",
+                                Floodplain == "3a" ~ "YW & Site 9",
+                              Floodplain == "CCCPN" ~ "CP N & Site 6",
+                              Floodplain == "CCCPS" ~ "CP S & Site 7",
+                              Floodplain == "1a" ~ "Site 1",
+                              Floodplain == "2A1" ~ "Site 5",
+                              Floodplain == "3B" ~ "CW",
+                              Floodplain == "CCCAN and CCCAS" ~ "CA N & CA S",
+                              Floodplain == "1d and 5a and 5c" ~ "Site 4, 8 & 10",
+                              Floodplain == "1b and 1c" ~ "Site 2 & 3",
+                              Floodplain == "3a and 5b" ~ "YW & Site 9",
+                              Floodplain == "CCCPN and 2a2" ~ "CP N & Site 6",
+                              Floodplain == "CCCPS and 2a3" ~ "CP S & Site 7",
+                                .default = "error")) %>% # rename columns of single floodplains to include the floodplains they're connected to in future scenarios so they can all group together when we pivot the table in the next step. Also rename to fit the standardised names (e.g. Site 1, Site 2) we use in the paper rather than the idiosyncratic local names (e.g., 1a, 3b)
+  pivot_wider(names_from = Floodplain, values_from = Denit_28day) %>% 
+  mutate(TotalDenit_28day = round(rowSums(.[2:10], na.rm = TRUE),0),
+         TotalDenit_year = round(TotalDenit_28day/28*365,0),
+         Total_inun_area_ha = round(case_when( # append inundation area data
+           Scenario == "Scenario 1" ~ mean(Inun_S1$`5C_area_m2`/10000),
+           Scenario == "Scenario 2" ~ mean(Inun_S2$`1C_area_m2`/10000),
+           Scenario == "Scenario 3" ~ mean(Inun_S3$`1A_area_m2`/10000),
+           Scenario == "Scenario 4" ~ mean(Inun_S4$`1D_area_m2`/10000),
+           Scenario == "Scenario 5" ~ mean(Inun_S5$NaturalNorth_area_m2 + Inun_S5$NaturalSouth_area_m2)/10000,
+           Scenario == "Scenario 6" ~ mean(Inun_S6$NaturalNorth_area_m2 + Inun_S6$NaturalSouth_area_m2 + Inun_S6$YCW_area_m2)/10000,
+           Scenario == "Scenario 7" ~ Inun_S7 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 8" ~ Inun_S8 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 9" ~ Inun_S9 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 10" ~ Inun_S10 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 11" ~ Inun_S11 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           .default = NA
+         ),1))
+
+write.csv(dwdn053totals, file = here("Output/csv/DwDn_calcs.csv"))
+```
+
+Denitrification / inundation area graph.
+
+```{r denit_inun_area_graph}
+DenitInunDwDn <- ggplot(dwdn053totals, aes(Total_inun_area_ha,TotalDenit_28day/28)) +
+  geom_point(size = 5) +
+  geom_smooth(method = "lm") +
+  #stat_cor(label.y = 1500, label.x = 100, aes(label = after_stat(rr.label)), size = 12) + 
+  xlab("Average area inundated per day (ha)") +
+  ylab("Average denitrification per day (kg)") +
+  theme_classic() +
+  theme(axis.title = element_text(size = 32),
+        axis.text = element_text(size = 28),
+        plot.margin = margin(1, 0.5, 0.5, 0.5, "cm"))
+DenitInunDwDn
+
+png(here("Output/fig/DenitInunDwDn.png"), width = 1200, height = 800, units = "px") 
+DenitInunDwDn
+dev.off()
+
+# quantify relationship between inun area per day and denitrification per day
+dwdn053totals <- dwdn053totals %>% mutate(
+  inun_denit_corr = TotalDenit_28day/28/Total_inun_area_ha
+)
+
+# summarise
+inun_denit_stats <- dwdn053totals %>%  
+  dplyr::select(TotalDenit_28day, Total_inun_area_ha, inun_denit_corr) %>% 
+  na.omit() %>% 
+  summarise(mean_corr = mean(inun_denit_corr),
+            SE_corr = sd(inun_denit_corr)/n())
+```
+
+#### 2.5.4 Denitrification (Dw + Dn) with different input values
+
+Also try different input values.
+
+Make these scientifically informed values:
+
+-   median NOx value in longitudinal water quality survey of coolum creek was 0.028.
+
+-   median NOx value measured at middle creek was 0.785.
+
+-   for good measure, also put values throughout this range: 0.076 (to align with water quality), 0.1, 0.35.
+
+-   therefore, our input values in ascending order are:
+
+    -   0.028
+
+    -   0.05305 (scenario above)
+
+    -   0.076
+
+    -   0.1
+
+    -   0.35
+
+    -   0.785
+
+-   Need to sub each of these into the following equation to get their values for low, medium and high elevations:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (NO3 (mg/L))) + 1.4374 + (0.0124\*Soil OC%))*
+
+-   With an input nitrate value of **0.028**, this then becomes:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.028)) + 1.4374+ (0.0124\*Soil OC%))*
+
+    By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+    High elevation: *denitrification, mg/m2/h = 1.985*
+
+    Medium elevation: *denitrification, mg/m2/h = 2.452*
+
+    Low elevation: *denitrification, mg/m2/h = 2.283*
+
+-   With an input nitrate value of **0.076**, this then becomes:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.076)) + 1.4374+ (0.0124\*Soil OC%))*
+
+    By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+    High elevation: *denitrification, mg/m2/h = 4.267*
+
+    Medium elevation: *denitrification, mg/m2/h = 5.271*
+
+    Low elevation: *denitrification, mg/m2/h = 4.908*
+
+-   With an input nitrate value of **0.1**, this then becomes:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.1)) + 1.4374+ (0.0124\*Soil OC%))*
+
+    By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+    High elevation: *denitrification, mg/m2/h = 5.267*
+
+    Medium elevation: *denitrification, mg/m2/h = 6.506*
+
+    Low elevation: *denitrification, mg/m2/h = 6.058*
+
+-   With an input nitrate value of **0.35**, this then becomes:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.35)) + 1.4374+ (0.0124\*Soil OC%))*
+
+    By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+    High elevation: *denitrification, mg/m2/h = 13.762*
+
+    Medium elevation: *denitrification, mg/m2/h = 17.000*
+
+    Low elevation: *denitrification, mg/m2/h = 15.828*
+
+-   With an input nitrate value of **0.785**, this then becomes:
+
+    *denitrification, mg/m2/h = 10\^(0.7667 (log10 (0.785)) + 1.4374+ (0.0124\*Soil OC%))*
+
+    By substituting our soil organic carbon value for each of the three elevation classes (High (\>0.75m) = 4.1, Medium (0.5-0.75m) = 11.5, Low (0-0.5m) = 9), we get the following results:
+
+    High elevation: *denitrification, mg/m2/h = 25.564*
+
+    Medium elevation: *denitrification, mg/m2/h = 31.579*
+
+    Low elevation: *denitrification, mg/m2/h = 29.403*
+
+```{r Dw_dn_diff_input_values}
+# 0.028
+# mutate columns based on other column values and some generic values for high/med/low denitrification rates
+dwdn028 <- dwdn %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.028, # 6
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 2.283 + 
+              Inun_area_med_m2 * 2.452 +
+              Inun_area_high_m2 * 1.985)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
+                Dw_Dn_denitrification = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
+                         .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+)
+             
+dwdn076 <- dwdn %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.076, # 6
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 6.058 + 
+              Inun_area_med_m2 * 5.271 +
+              Inun_area_high_m2 * 4.267)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
+                Dw_Dn_denitrification = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
+                         .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+)
+
+dwdn1 <- dwdn %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.1, # 6
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 6.058 + 
+              Inun_area_med_m2 * 6.506 +
+              Inun_area_high_m2 * 5.267)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
+                Dw_Dn_denitrification = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
+                         .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+             )
+
+dwdn35 <- dwdn %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.35, # 6
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 15.828 + 
+              Inun_area_med_m2 * 17 +
+              Inun_area_high_m2 * 13.762)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
+                Dw_Dn_denitrification = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
+                         .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+             )
+
+dwdn785 <- dwdn %>% mutate(
+                Input_vol_total_m3 = Input_vol_YC_m3 + Input_vol_other_m3, # 5
+                Input_conc_NOx_mgL = 0.785, # 6
+                Total_input_NOx_kg = Input_conc_NOx_mgL * Input_vol_total_m3 * 1000 / 1000000, # 7 - * 1000 is to convert from m3 to L and /1000000 is to convert from mg to kg
+                Denit_potential_kg_12hr = 
+             (Inun_area_low_m2 * 29.403 + 
+              Inun_area_med_m2 * 31.579 +
+              Inun_area_high_m2 * 25.564)/1000000*12.4167, # 12 - / 1000000 is to convert from mg to kg, * 12.4167 is to calculate over a ~12 hour tide cycle
+                Dw_Dn_denitrification = 
+               case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
+                         .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
+             )
+```
+
+Make a function to calculate denitrification totals based on how we did it for the 0.05305 input scenario. Except we only care about totals per scenario, not per floodplain, so also select relevant columns at the end.
+
+```{r denit_totals_fn}
+calc_denit_totals <- function(dataset){
+  dataset %>% 
+    select(Scenario, Floodplain, Dw_Dn_denitrification) %>% 
+  mutate(Denit_28day = round(Dw_Dn_denitrification / 12.4167 * 24 * 28),0) %>% 
+  select(Scenario, Floodplain, Denit_28day) %>% 
+  mutate(Floodplain = case_when(Floodplain == "5c" ~ "Site 4, 8 & 10",
+                                Floodplain == "1c" ~ "Site 2 & 3",
+                                Floodplain == "1d" ~ "Site 4, 8 & 10",
+                                Floodplain == "3a" ~ "YW & Site 9",
+                              Floodplain == "CCCPN" ~ "CP N & Site 6",
+                              Floodplain == "CCCPS" ~ "CP S & Site 7",
+                              Floodplain == "1a" ~ "Site 1",
+                              Floodplain == "2A1" ~ "Site 5",
+                              Floodplain == "3B" ~ "CW",
+                              Floodplain == "CCCAN and CCCAS" ~ "CA N & CA S",
+                              Floodplain == "1d and 5a and 5c" ~ "Site 4, 8 & 10",
+                              Floodplain == "1b and 1c" ~ "Site 2 & 3",
+                              Floodplain == "3a and 5b" ~ "YW & Site 9",
+                              Floodplain == "CCCPN and 2a2" ~ "CP N & Site 6",
+                              Floodplain == "CCCPS and 2a3" ~ "CP S & Site 7",
+                                .default = "error")) %>% # rename columns of single floodplains to include the floodplains they're connected to in future scenarios so they can all group together when we pivot the table in the next step. Also rename to fit the standardised names (e.g. Site 1, Site 2) we use in the paper rather than the idiosyncratic local names (e.g., 1a, 3b)
+  pivot_wider(names_from = Floodplain, values_from = Denit_28day) %>% 
+  mutate(TotalDenit_28day = round(rowSums(.[2:10], na.rm = TRUE),0),
+         TotalDenit_year = round(TotalDenit_28day/28*365,0),
+         Total_inun_area_ha = round(case_when( # append inundation area data
+           Scenario == "Scenario 1" ~ mean(Inun_S1$`5C_area_m2`/10000),
+           Scenario == "Scenario 2" ~ mean(Inun_S2$`1C_area_m2`/10000),
+           Scenario == "Scenario 3" ~ mean(Inun_S3$`1A_area_m2`/10000),
+           Scenario == "Scenario 4" ~ mean(Inun_S4$`1D_area_m2`/10000),
+           Scenario == "Scenario 5" ~ mean(Inun_S5$NaturalNorth_area_m2 + Inun_S5$NaturalSouth_area_m2)/10000,
+           Scenario == "Scenario 6" ~ mean(Inun_S6$NaturalNorth_area_m2 + Inun_S6$NaturalSouth_area_m2 + Inun_S6$YCW_area_m2)/10000,
+           Scenario == "Scenario 7" ~ Inun_S7 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 8" ~ Inun_S8 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 9" ~ Inun_S9 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 10" ~ Inun_S10 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 11" ~ Inun_S11 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           .default = NA
+         ),1)) %>% 
+    select(Scenario, TotalDenit_28day)
+}
+```
+
+Implement function.
+
+```{r calc_denit_totals_diff_inputs}
+denit_totals_028 <- calc_denit_totals(dwdn028) %>% rename(denit028 = TotalDenit_28day)
+denit_totals_076 <- calc_denit_totals(dwdn076) %>% rename(denit076 = TotalDenit_28day)
+denit_totals_1 <- calc_denit_totals(dwdn1) %>% rename(denit1 = TotalDenit_28day)
+denit_totals_35 <- calc_denit_totals(dwdn35) %>% rename(denit35 = TotalDenit_28day)
+denit_totals_785 <- calc_denit_totals(dwdn785) %>% rename(denit785 = TotalDenit_28day)
+
+# merge these.
+denit_input_sensitivity_compare <- full_join(denit_totals_028, dwdn053totals %>% select(Scenario, TotalDenit_28day) %>% rename(denit053 = TotalDenit_28day), by = "Scenario") %>% full_join(denit_totals_076, by = "Scenario") %>% full_join(denit_totals_1, by = "Scenario") %>%  full_join(denit_totals_35, by = "Scenario") %>% full_join(denit_totals_785, by = "Scenario")
+
+```
+
+Compare results of different input values.
+
+```{r graph_sensitivity_test}
+# first pivot longer
+denit_sensitivity_long <- denit_input_sensitivity_compare %>% pivot_longer(cols = -Scenario, names_to = "Input", values_to = "Denit")
+
+# is it proportional? divide by their input nitrate value
+denit_sensitivity_long <- denit_sensitivity_long %>% mutate(
+  Input_num = case_when(Input == "denit028" ~ 0.028, # quantify inputs
+                    Input == "denit053" ~ 0.05305,
+                    Input == "denit076" ~ 0.076,
+                    Input == "denit1" ~ 0.1,
+                    Input == "denit35" ~ 0.35,
+                    Input == "denit785" ~ 0.785,
+                    .default = NA),
+  Scenario_num = case_when(Scenario == "Scenario 1" ~ 1,
+                           Scenario == "Scenario 2" ~ 2,
+                           Scenario == "Scenario 3" ~ 3,
+                           Scenario == "Scenario 4" ~ 4,
+                           Scenario == "Scenario 5" ~ 5,
+                           Scenario == "Scenario 6" ~ 6,
+                           Scenario == "Scenario 7" ~ 7,
+                           Scenario == "Scenario 8" ~ 8,
+                           Scenario == "Scenario 9" ~ 9,
+                           Scenario == "Scenario 10" ~ 10,
+                           Scenario == "Scenario 11" ~ 11,
+                           .default = NA), # numerical scenario #s
+  Denit_prop = Denit/Input_num
+)
+
+# plot raw data
+ggplot(data = denit_sensitivity_long, aes(x = factor(Scenario_num), y = Denit, group = Input, color = Input_num)) +
+  geom_point() +
+  ylab("Denitrification (kg/28 days)") +
+  xlab("Scenario") +
+  theme_classic() +
+  scale_color_viridis_c() +
+  theme(axis.text = element_text(size = 20),
+        axis.title = element_text(size = 20),
+        legend.text = element_text(size = 20),
+        legend.title = element_text(size = 20)) +
+  labs(color = "Input NOx conc.")
+
+ggsave(here("Output/fig/Sensitivity_denit_vols.png"),width = 2400, height = 1600, units = "px")
+
+# plot proportions
+
+ggplot(data = denit_sensitivity_long, aes(x = factor(Scenario_num), y = Denit_prop, group = Input, color = Input_num)) +
+  geom_jitter() +
+  ylab("Denitrification/input nitrate") +
+  xlab("Scenario") +
+  theme_classic() +
+  scale_color_viridis_c() +
+  theme(axis.text = element_text(size = 20),
+        axis.title = element_text(size = 20),
+        legend.text = element_text(size = 20),
+        legend.title = element_text(size = 20)) +
+  labs(color = "Input NOx conc.")
+
+ggsave(here("Output/fig/Sensitivity_proportions.png"),width = 2400, height = 1600, units = "px")
+```
