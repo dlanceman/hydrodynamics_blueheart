@@ -134,7 +134,7 @@ scen8_BR_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_1a_bottomright.cs
 
 scen8_1b_mid_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_1b_mid.csv")) %>% keeprelevantflow
 scen8_1b_top_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_1b_top.csv")) %>% keeprelevantflow
-scen8_1d_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_1d_all.csv")) %>% keeprelevantflow
+scen8_1d_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_1d_all_check.csv")) %>% keeprelevantflow
 scen8_3a_east_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_3a_east.csv")) %>% keeprelevantflow
 scen8_3a_top_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_3a_top.csv")) %>% keeprelevantflow
 scen8_3a_tl_yc <- read_csv(here("Data/ModelFlow/scenario8/volumes_scen8_3a_tl.csv")) %>% keeprelevantflow
@@ -1220,7 +1220,7 @@ scen9_BR_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1a_br.csv")
 
 scen9_1b_mid_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1b_mid.csv")) %>% keeprelevantflow
 scen9_1b_top_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1b_top.csv")) %>% keeprelevantflow
-scen9_1d_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1d_all.csv")) %>% keeprelevantflow
+scen9_1d_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_1d_all_check.csv")) %>% keeprelevantflow
 scen9_3a_east_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_3a_east.csv")) %>% keeprelevantflow
 scen9_3a_top_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_3a_top.csv")) %>% keeprelevantflow
 scen9_3a_tl_yc <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_3a_tl.csv")) %>% keeprelevantflow
@@ -1232,7 +1232,7 @@ scen9_cccpn_tl <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccpn_tl
 scen9_cccps_bl <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccps_bl.csv")) %>% keeprelevantflow
 scen9_cccps_bottom <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccps_bottom.csv")) %>% keeprelevantflow
 scen9_cccps_tl <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccps_tl.csv")) %>% keeprelevantflow
-scen9_cccps_tr <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccps_tr.csv")) %>% keeprelevantflow
+scen9_cccps_tr <- read_csv(here("Data/ModelFlow/scenario9/volumes_scen9_cccps_tr_check.csv")) %>% keeprelevantflow
 
 # scenario 10 (1a, 1b, 1c/1b, 1d, 3a, Nnat, Snat, Cccpn, Cccps, 2a1)
 scen10_1c_MR <- read_csv(here("Data/ModelFlow/scenario10/volumes_scen10_1c_s_mr.csv")) %>% keeprelevantflow
@@ -2171,6 +2171,7 @@ dwdn053 <- dwdn %>% mutate(
 -   To convert calculations above from tides to days, divide by 12.4167 and multiply by 24. Then multiply by 28 days to get totals for the 28 day model period. Sum this by floodplain each scenario and calculate totals across all floodplains.
 
 ```{r model_period_denit_calcs}
+
 dwdn053totals <- dwdn053 %>% 
   select(Scenario, Floodplain, Dw_Dn_denitrification) %>% 
   mutate(Denit_28day = round(Dw_Dn_denitrification / 12.4167 * 24 * 28),0) %>% 
@@ -2401,4 +2402,125 @@ dwdn785 <- dwdn %>% mutate(
                case_when(Total_input_NOx_kg - Denit_potential_kg_12hr > 0 ~ Denit_potential_kg_12hr,
                          .default = Total_input_NOx_kg), # 13 - resulting NOx concentration is zero if potential denitrification is greater than input NOx
              )
+```
+
+Make a function to calculate denitrification totals based on how we did it for the 0.05305 input scenario. Except we only care about totals per scenario, not per floodplain, so also select relevant columns at the end.
+
+```{r denit_totals_fn}
+calc_denit_totals <- function(dataset){
+  dataset %>% 
+    select(Scenario, Floodplain, Dw_Dn_denitrification) %>% 
+  mutate(Denit_28day = round(Dw_Dn_denitrification / 12.4167 * 24 * 28),0) %>% 
+  select(Scenario, Floodplain, Denit_28day) %>% 
+  mutate(Floodplain = case_when(Floodplain == "5c" ~ "Site 4, 8 & 10",
+                                Floodplain == "1c" ~ "Site 2 & 3",
+                                Floodplain == "1d" ~ "Site 4, 8 & 10",
+                                Floodplain == "3a" ~ "YW & Site 9",
+                              Floodplain == "CCCPN" ~ "CP N & Site 6",
+                              Floodplain == "CCCPS" ~ "CP S & Site 7",
+                              Floodplain == "1a" ~ "Site 1",
+                              Floodplain == "2A1" ~ "Site 5",
+                              Floodplain == "3B" ~ "CW",
+                              Floodplain == "CCCAN and CCCAS" ~ "CA N & CA S",
+                              Floodplain == "1d and 5a and 5c" ~ "Site 4, 8 & 10",
+                              Floodplain == "1b and 1c" ~ "Site 2 & 3",
+                              Floodplain == "3a and 5b" ~ "YW & Site 9",
+                              Floodplain == "CCCPN and 2a2" ~ "CP N & Site 6",
+                              Floodplain == "CCCPS and 2a3" ~ "CP S & Site 7",
+                                .default = "error")) %>% # rename columns of single floodplains to include the floodplains they're connected to in future scenarios so they can all group together when we pivot the table in the next step. Also rename to fit the standardised names (e.g. Site 1, Site 2) we use in the paper rather than the idiosyncratic local names (e.g., 1a, 3b)
+  pivot_wider(names_from = Floodplain, values_from = Denit_28day) %>% 
+  mutate(TotalDenit_28day = round(rowSums(.[2:10], na.rm = TRUE),0),
+         TotalDenit_year = round(TotalDenit_28day/28*365,0),
+         Total_inun_area_ha = round(case_when( # append inundation area data
+           Scenario == "Scenario 1" ~ mean(Inun_S1$`5C_area_m2`/10000),
+           Scenario == "Scenario 2" ~ mean(Inun_S2$`1C_area_m2`/10000),
+           Scenario == "Scenario 3" ~ mean(Inun_S3$`1A_area_m2`/10000),
+           Scenario == "Scenario 4" ~ mean(Inun_S4$`1D_area_m2`/10000),
+           Scenario == "Scenario 5" ~ mean(Inun_S5$NaturalNorth_area_m2 + Inun_S5$NaturalSouth_area_m2)/10000,
+           Scenario == "Scenario 6" ~ mean(Inun_S6$NaturalNorth_area_m2 + Inun_S6$NaturalSouth_area_m2 + Inun_S6$YCW_area_m2)/10000,
+           Scenario == "Scenario 7" ~ Inun_S7 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 8" ~ Inun_S8 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 9" ~ Inun_S9 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 10" ~ Inun_S10 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           Scenario == "Scenario 11" ~ Inun_S11 %>% dplyr::select(contains("area_m2")) %>%  rowSums() %>% mean()/10000,
+           .default = NA
+         ),1)) %>% 
+    select(Scenario, TotalDenit_28day)
+}
+```
+
+Implement function.
+
+```{r calc_denit_totals_diff_inputs}
+denit_totals_028 <- calc_denit_totals(dwdn028) %>% rename(denit028 = TotalDenit_28day)
+denit_totals_076 <- calc_denit_totals(dwdn076) %>% rename(denit076 = TotalDenit_28day)
+denit_totals_1 <- calc_denit_totals(dwdn1) %>% rename(denit1 = TotalDenit_28day)
+denit_totals_35 <- calc_denit_totals(dwdn35) %>% rename(denit35 = TotalDenit_28day)
+denit_totals_785 <- calc_denit_totals(dwdn785) %>% rename(denit785 = TotalDenit_28day)
+
+# merge these.
+denit_input_sensitivity_compare <- full_join(denit_totals_028, dwdn053totals %>% select(Scenario, TotalDenit_28day) %>% rename(denit053 = TotalDenit_28day), by = "Scenario") %>% full_join(denit_totals_076, by = "Scenario") %>% full_join(denit_totals_1, by = "Scenario") %>%  full_join(denit_totals_35, by = "Scenario") %>% full_join(denit_totals_785, by = "Scenario")
+
+```
+
+Compare results of different input values.
+
+```{r graph_sensitivity_test}
+# first pivot longer
+denit_sensitivity_long <- denit_input_sensitivity_compare %>% pivot_longer(cols = -Scenario, names_to = "Input", values_to = "Denit")
+
+# is it proportional? divide by their input nitrate value
+denit_sensitivity_long <- denit_sensitivity_long %>% mutate(
+  Input_num = case_when(Input == "denit028" ~ 0.028, # quantify inputs
+                    Input == "denit053" ~ 0.05305,
+                    Input == "denit076" ~ 0.076,
+                    Input == "denit1" ~ 0.1,
+                    Input == "denit35" ~ 0.35,
+                    Input == "denit785" ~ 0.785,
+                    .default = NA),
+  Scenario_num = case_when(Scenario == "Scenario 1" ~ 1,
+                           Scenario == "Scenario 2" ~ 2,
+                           Scenario == "Scenario 3" ~ 3,
+                           Scenario == "Scenario 4" ~ 4,
+                           Scenario == "Scenario 5" ~ 5,
+                           Scenario == "Scenario 6" ~ 6,
+                           Scenario == "Scenario 7" ~ 7,
+                           Scenario == "Scenario 8" ~ 8,
+                           Scenario == "Scenario 9" ~ 9,
+                           Scenario == "Scenario 10" ~ 10,
+                           Scenario == "Scenario 11" ~ 11,
+                           .default = NA), # numerical scenario #s
+  Denit_prop = Denit/Input_num
+)
+
+# plot raw data
+ggplot(data = denit_sensitivity_long, aes(x = factor(Scenario_num), y = Denit, group = Input, color = Input_num)) +
+  geom_point() +
+  ylab("Denitrification (kg/28 days)") +
+  xlab("Scenario") +
+  theme_classic() +
+  scale_color_viridis_c() +
+  theme(axis.text = element_text(size = 20),
+        axis.title = element_text(size = 20),
+        legend.text = element_text(size = 20),
+        legend.title = element_text(size = 20)) +
+  labs(color = "Input NOx conc.")
+
+ggsave(here("Output/fig/Sensitivity_denit_vols.png"),width = 2400, height = 1600, units = "px")
+
+# plot proportions
+
+ggplot(data = denit_sensitivity_long, aes(x = factor(Scenario_num), y = Denit_prop, group = Input, color = Input_num)) +
+  geom_jitter() +
+  ylab("Denitrification/input nitrate") +
+  xlab("Scenario") +
+  theme_classic() +
+  scale_color_viridis_c() +
+  theme(axis.text = element_text(size = 20),
+        axis.title = element_text(size = 20),
+        legend.text = element_text(size = 20),
+        legend.title = element_text(size = 20)) +
+  labs(color = "Input NOx conc.")
+
+ggsave(here("Output/fig/Sensitivity_proportions.png"),width = 2400, height = 1600, units = "px")
 ```
